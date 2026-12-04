@@ -329,3 +329,61 @@ def test_signing_in_to_yoto_and_making_a_playlist_that_follows_the_syncs(running
     web.feed = test_yoto.FEED.replace("<title>Deux</title>", "<title>Quatre</title>")
     job = _wait(base, _call(base, "/api/sync", {})[1])
     assert job["ok"] and "Yoto playlist not updated" in job["output"]
+
+
+def _raw(base, path):
+    try:
+        with urlopen(base + path, timeout=10) as response:
+            return response.status, response.headers.get_content_type(), response.read()
+    except HTTPError as exc:
+        return exc.code, None, exc.read()
+
+
+def test_artwork_and_icons_are_shown_and_an_icon_can_be_given(running):
+    import base64
+    import io
+
+    from PIL import Image
+
+    from .test_icons import pixels, png
+
+    start, remote, tmp_path = running
+    folder = tmp_path / "fetchit" / "podcasts" / "Bureau Buitenland"
+    Image.new("RGB", (900, 600), "red").save(folder / "2026-11-06 - Ep.jpg")
+    base, _ = start()
+    name, key = "Bureau%20Buitenland", "2026-11-06%20-%20Ep.mp3"
+
+    _, detail = _call(base, f"/api/podcast?name={name}")
+    assert detail["podcast"]["art"] is True  # borrowed from its episode
+    assert (detail["episodes"][0]["art"], detail["episodes"][0]["icon"]) == (True, "scaled")
+    _, other = _call(base, "/api/podcast?name=Other")
+    assert (other["podcast"]["art"], other["episodes"][0]["icon"]) == (False, None)
+
+    # The artwork small, for a page that shows one per episode.
+    for query in (f"name={name}&size=80", f"name={name}&episode={key}&size=80"):
+        status, kind, data = _raw(base, "/api/art?" + query)
+        assert (status, kind) == (200, "image/jpeg")
+        assert Image.open(io.BytesIO(data)).size == (80, 53)
+    assert _raw(base, "/api/art?name=Other")[0] == 404
+    assert _raw(base, f"/api/art?name={name}&episode=nope.mp3")[0] == 404
+
+    status, kind, scaled = _raw(base, f"/api/icon?name={name}&episode={key}")
+    assert (status, kind) == (200, "image/png") and pixels(scaled)
+    assert _raw(base, f"/api/icon?name=Other&episode={key}")[0] == 404  # no artwork to scale
+
+    body = {"name": "Bureau Buitenland", "episode": "2026-11-06 - Ep.mp3"}
+    assert _call(base, "/api/icon", {**body, "image": base64.b64encode(b"no picture").decode()})[0] == 400
+    assert _call(base, "/api/icon", {**body, "image": "not base64!"})[0] == 400
+    assert _call(base, "/api/icon", {**body, "episode": "nope.mp3", "image": None})[0] == 404
+    assert _call(base, "/api/icon", {**body, "image": base64.b64encode(png(16)).decode()}) == (200, {"icon": "given"})
+    assert pixels(_raw(base, f"/api/icon?name={name}&episode={key}")[2]) == pixels(png(16))
+    assert (tmp_path / "icons" / "Bureau Buitenland" / "2026-11-06 - Ep.mp3.png").is_file()
+    assert not list(folder.glob("*icon*"))  # the library is only read
+
+    # The next sync publishes it.
+    _, job = _call(base, "/api/sync", {})
+    assert _wait(base, job)["ok"]
+    assert "Bureau Buitenland/2026-11-06 - Ep.mp3.icon.png" in remote.files
+
+    assert _call(base, "/api/icon", {**body, "image": None}) == (200, {"icon": "scaled"})
+    assert _raw(base, f"/api/icon?name={name}&episode={key}")[2] == scaled

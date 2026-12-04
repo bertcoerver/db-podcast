@@ -12,10 +12,14 @@ from db_podcast.library import Podcast
 ITUNES = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 ATOM = "http://www.w3.org/2005/Atom"
 PODCAST = "https://podcastindex.org/namespace/1.0"
+# db-podcast's own, for what no other namespace has a word for. An app that does
+# not know it skips it.
+DBP = "https://github.com/bertcoerver/db-podcast"
 
 ET.register_namespace("itunes", ITUNES)
 ET.register_namespace("atom", ATOM)
 ET.register_namespace("podcast", PODCAST)
+ET.register_namespace("dbp", DBP)
 
 # Apple's top-level categories, the ones a feed may name on their own.
 CATEGORIES = (
@@ -34,6 +38,7 @@ def build(
     urls: Mapping[Path, str],
     feed_url: str | None = None,
     owner_email: str | None = None,
+    icons: Mapping[Path, tuple[str, str]] | None = None,
 ) -> bytes:
     """Return the feed of ``podcast`` as XML.
 
@@ -52,6 +57,10 @@ def build(
     owner_email
         The address to name as the feed's owner, if any. Apple asks for one,
         and it is public to whoever has the feed.
+    icons
+        For each episode given a 16×16 icon, by its audio file: the icon's
+        public URL, and a name for its content that changes when it does (the
+        URL stays the same). They go in the feed as ``<dbp:icon>``.
 
     Returns
     -------
@@ -123,6 +132,9 @@ def build(
             _add(item, _itunes("episode"), str(episode.number))
         if episode.cover:
             ET.SubElement(item, _itunes("image"), href=urls[episode.cover])
+        if icons and episode.audio in icons:
+            href, content = icons[episode.audio]
+            ET.SubElement(item, f"{{{DBP}}}icon", href=href, width="16", height="16", hash=content)
 
     ET.indent(rss, space="  ")
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True) + b"\n"

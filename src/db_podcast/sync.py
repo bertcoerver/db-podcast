@@ -26,6 +26,7 @@ from urllib.request import Request, urlopen
 from PIL import Image
 
 from db_podcast import feed
+from db_podcast import icons as icons_
 from db_podcast.library import FEED_FILE, Podcast, scan
 from db_podcast.remote import content_hash
 from db_podcast.selection import Selection
@@ -64,6 +65,7 @@ def sync(
     feed_dir: str | Path | None = None,
     selection: Selection | None = None,
     owner_email: str | None = None,
+    icons: icons_.Icons | None = None,
 ) -> list[Published]:
     """Bring ``remote`` in line with ``library`` and publish the feeds.
 
@@ -90,6 +92,9 @@ def sync(
         What is not chosen is pruned like what is gone from the library.
     owner_email
         The address each feed names as its owner, if any.
+    icons
+        The 16×16 icons given to episodes. They go to Dropbox beside the
+        audio, and into the feed.
 
     Returns
     -------
@@ -98,7 +103,7 @@ def sync(
     """
     if feed_dir is None:
         with tempfile.TemporaryDirectory(prefix="db-podcast-") as work:
-            return sync(library, remote, prune, dry_run, names, work, selection, owner_email)
+            return sync(library, remote, prune, dry_run, names, work, selection, owner_email, icons)
     feed_dir = Path(feed_dir)
 
     in_library = scan(library, names)
@@ -113,6 +118,12 @@ def sync(
         for path, name in names.items():
             source = artwork(path, feed_dir / podcast.name) if path == podcast.cover else path
             mirror.push(source, name)
+        given = {}
+        for episode in podcast.episodes:
+            icon = icons.given(podcast, episode) if icons else None
+            if icon is not None:
+                given[episode.audio] = (icon, icons_.remote_name(podcast, episode))
+                mirror.push(icon, given[episode.audio][1])
         feed_name = f"{podcast.name}/{FEED_FILE}"
         mirror.keep(feed_name)
         if dry_run:
@@ -120,15 +131,16 @@ def sync(
             continue
 
         urls = {path: remote.url(name) for path, name in names.items()}
+        icon_urls = {audio: (remote.url(name), icons_.digest(icon)) for audio, (icon, name) in given.items()}
         feed_path = feed_dir / podcast.name / FEED_FILE
         feed_path.parent.mkdir(parents=True, exist_ok=True)
         if _key(feed_name) not in remote_files:
             # The feed names its own URL, and a file only gets a URL once it
             # is in Dropbox. So the very first time, it goes up without one.
-            _write(feed_path, feed.build(podcast, urls, owner_email=owner_email))
+            _write(feed_path, feed.build(podcast, urls, owner_email=owner_email, icons=icon_urls))
             mirror.push(feed_path, feed_name)
         feed_url = remote.url(feed_name)
-        _write(feed_path, feed.build(podcast, urls, feed_url, owner_email))
+        _write(feed_path, feed.build(podcast, urls, feed_url, owner_email, icon_urls))
         mirror.push(feed_path, feed_name)
         published.append(Published(podcast, feed_url))
 

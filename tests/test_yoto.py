@@ -269,3 +269,29 @@ def test_a_file_yoto_has_already_is_not_sent_again(signed_in, web):
     signed_in.publish("Autre", FEED_URL, upload=True)
     assert len([c for c in web.calls if c[0] == "PUT"]) == 2
     assert web.saved[-1]["content"]["chapters"] == web.saved[0]["content"]["chapters"]
+
+
+ICON = '<dbp:icon xmlns:dbp="https://github.com/bertcoerver/db-podcast" href="https://dropbox.test/2.icon.png" width="16" height="16" hash="{}" />'
+
+
+def test_an_episode_s_own_icon_is_sent_as_it_is_and_again_when_it_changes(signed_in, web):
+    web.feed = FEED.replace("<title>Deux</title>", "<title>Deux</title>" + ICON.format("aaa"))
+    signed_in.publish("Belles", FEED_URL)
+    sent = [c[1] for c in web.calls if "/media/displayIcons/" in c[1]]
+    # Its own icon pixel for pixel; the other episode's artwork is Yoto's to scale.
+    assert [u.split("?")[1] for u in sent] == ["autoConvert=false", "autoConvert=true"]
+    assert web.count("https://dropbox.test/2.png") == 0  # its artwork is not needed
+    first = web.saved[0]["content"]["chapters"][0]["display"]
+
+    assert signed_in.publish("Belles", FEED_URL) == ("unchanged", "NEW01")
+    web.feed = web.feed.replace('hash="aaa"', 'hash="bbb"')   # the same URL, another picture
+    assert signed_in.publish("Belles", FEED_URL) == ("updated", "NEW01")
+    assert web.saved[1]["content"]["chapters"][0]["display"] != first
+
+
+def test_an_icon_yoto_will_not_take_falls_back_on_the_artwork(signed_in, web):
+    web.feed = FEED.replace("<title>Deux</title>", "<title>Deux</title>" + ICON.format("aaa"))
+    web.refuse = {"autoConvert=false": 400}
+    signed_in.publish("Belles", FEED_URL)
+    assert web.count("https://dropbox.test/2.png") == 1
+    assert web.saved[0]["content"]["chapters"][0]["display"]["icon16x16"].startswith("yoto:#icon")

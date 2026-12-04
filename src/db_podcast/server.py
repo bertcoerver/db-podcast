@@ -29,7 +29,9 @@ network changes, so it cannot be told apart by that.
 
 from __future__ import annotations
 
+import base64
 import hmac
+import io
 import ipaddress
 import json
 import logging
@@ -49,8 +51,11 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from PIL import Image
+
 from db_podcast import __version__, feed, library, sync
 from db_podcast.config import ConfigError, get_config
+from db_podcast.icons import Icons
 from db_podcast.remote import DropboxRemote, RemoteError
 from db_podcast.selection import Selection, episode_key
 from db_podcast.yoto import Yoto, YotoError
@@ -66,6 +71,11 @@ API_TOKEN_ENV = "DB_PODCAST_API_TOKEN"
 URLS_ENV = "DB_PODCAST_URLS"
 DEFAULT_FROM = "127.0.0.1,::1"
 DEFAULT_URLS = "~/.cache/db-podcast/feed-urls.json"
+
+# Seconds a reading of the library serves the pictures of a page, and the
+# sizes in pixels the artwork is handed out at.
+SCAN_KEPT = 60
+ART_MIN, ART_MAX = 40, 600
 
 
 def parse_schedule(value: str | None) -> list[tuple[int, int]]:
@@ -195,6 +205,9 @@ class Service:
         self._queued = False
         self._log = _JobLog()
         self.urls: dict[str, str] = self._load_urls()
+        # The library as last read, for the pictures a page asks for one by one.
+        self._scan_lock = threading.Lock()
+        self._scan: tuple[float, Path, list[library.Podcast]] | None = None
 
     def config(self):
         config = get_config()
@@ -308,6 +321,7 @@ class Service:
                 dry_run=dry_run,
                 selection=self.selection(config, library.scan(config.library)),
                 owner_email=config.owner_email,
+                icons=Icons(config.icons),
             )
             for item in published:
                 logger.info(
@@ -478,11 +492,74 @@ class Service:
     def podcast(self, name: str) -> dict | None:
         """One podcast with all of its episodes, and which of them are published."""
         config = self.config()
-        podcasts = library.scan(config.library)
+        podcasts = self._scanned(config, fresh=True)
         found = next((p for p in podcasts if p.name == name), None)
         if found is None:
             return None
         return self._detail(config, self.selection(config, podcasts), found)
+
+    # pictures
+
+    def _scanned(self, config, *, fresh: bool = False) -> list[library.Podcast]:
+        """The library, read again only if the last reading is over a minute old.
+
+        A page of episodes asks for a picture per episode, and reading the
+        library opens every audio file in it.
+        """
+        with self._scan_lock:
+            now = time.monotonic()
+            if fresh or self._scan is None or self._scan[1] != config.library or now - self._scan[0] > SCAN_KEPT:
+                self._scan = (now, config.library, library.scan(config.library))
+            return self._scan[2]
+
+    def _episode(self, name: str, key: str | None):
+        """Podcast ``name`` and its episode ``key``, as far as they exist."""
+        config = self.config()
+        podcast = next((p for p in self._scanned(config) if p.name == name), None)
+        if podcast is None or not key:
+            return config, podcast, None
+        return config, podcast, next((e for e in podcast.episodes if episode_key(podcast, e) == key), None)
+
+    def art(self, name: str, key: str | None, size: int) -> bytes | None:
+        """The artwork of a podcast, or of its episode ``key``, as a small JPEG."""
+        _, podcast, episode = self._episode(name, key)
+        if podcast is None or (key and episode is None):
+            return None
+        cover = (episode.cover if episode else None) or podcast.cover
+        if cover is None:
+            return None
+        size = max(ART_MIN, min(ART_MAX, size))
+        try:
+            with Image.open(cover) as image:
+                image.draft("RGB", (size, size))
+                small = image.convert("RGB")
+                small.thumbnail((size, size), Image.Resampling.LANCZOS)
+                data = io.BytesIO()
+                small.save(data, format="JPEG", quality=85)
+        except (OSError, ValueError):
+            return None
+        return data.getvalue()
+
+    def icon(self, name: str, key: str) -> bytes | None:
+        """The 16×16 PNG episode ``key`` shows on a Yoto player; see :meth:`Icons.shown`."""
+        config, podcast, episode = self._episode(name, key)
+        if episode is None:
+            return None
+        return Icons(config.icons).shown(podcast, episode)
+
+    def set_icon(self, name: str, key: str, image: bytes | None) -> dict | None:
+        """Give episode ``key`` the picture ``image`` as its icon, or with ``None`` take it away."""
+        config, podcast, episode = self._episode(name, key)
+        if episode is None:
+            return None
+        icons = Icons(config.icons)
+        if image is None:
+            icons.take(podcast, episode)
+        else:
+            icons.give(podcast, episode, image)
+        logger.info("%s: %s %s; Dropbox and Yoto follow at the next sync.", podcast.name, episode.title,
+                    "has no icon of its own any more" if image is None else "was given an icon")
+        return {"icon": _icon_state(icons, podcast, episode)}
 
     def choose(self, name: str, body: dict) -> dict | None:
         """Change what is published of podcast ``name``; see :meth:`Selection.set`."""
@@ -534,11 +611,13 @@ class Service:
             "auto": choices.auto(podcast),
             "category": choices.category(podcast),
             "url": self.urls.get(podcast.name),
+            "art": podcast.cover is not None,
             "yoto": self.yoto.playlist(podcast.name) if self.yoto.configured else None,
         }
 
     def _detail(self, config, choices: Selection, podcast: library.Podcast) -> dict:
         episodes = []
+        icons = Icons(config.icons)
         for episode in podcast.episodes:
             key = episode_key(podcast, episode)
             folder = Path(key).parent.as_posix()
@@ -551,12 +630,21 @@ class Service:
                 "season": "" if folder == "." else folder,
                 "number": episode.number,
                 "included": choices.included(podcast, episode),
+                "art": episode.cover is not None,
+                "icon": _icon_state(icons, podcast, episode),
             })
         return {
             "podcast": self._summary(config, choices, podcast),
             "episodes": episodes,
             "categories": list(feed.CATEGORIES),
         }
+
+
+def _icon_state(icons: Icons, podcast: library.Podcast, episode: library.Episode) -> str | None:
+    """``given`` for an icon of its own, ``scaled`` for its artwork scaled down, or neither."""
+    if icons.given(podcast, episode) is not None:
+        return "given"
+    return "scaled" if (episode.cover or podcast.cover) is not None else None
 
 
 def _known_as(podcast: library.Podcast) -> set[str]:
@@ -603,6 +691,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _bytes(self, data: bytes | None, content_type: str, cache: str) -> None:
+        if data is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "No such picture."})
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(data)
 
     def _allowed(self, *, token: bool = False) -> bool:
         """Whether this client may be answered; if not, it is told so.
@@ -659,6 +758,15 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(HTTPStatus.NOT_FOUND, {"error": f"No podcast called {name!r}."})
                 else:
                     self._json(HTTPStatus.OK, detail)
+            elif path in ("/api/art", "/api/icon"):
+                query = parse_qs(urlsplit(self.path).query)
+                name, key = (query.get("name") or [""])[0], (query.get("episode") or [""])[0]
+                if path == "/api/icon":
+                    self._bytes(svc.icon(name, key), "image/png", "no-store")
+                else:
+                    size = (query.get("size") or [""])[0]
+                    self._bytes(svc.art(name, key or None, int(size) if size.isdigit() else ART_MIN * 2),
+                                "image/jpeg", "private, max-age=3600")
             elif path == "/api/activity":
                 self._json(HTTPStatus.OK, {"activity": list(svc.activity)})
             elif path == "/api/yoto/login":
@@ -718,6 +826,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             self._json(HTTPStatus.ACCEPTED, job.view())
+        elif path == "/api/icon":
+            name, key, image = body.get("name"), body.get("episode"), body.get("image")
+            try:
+                if not isinstance(name, str) or not isinstance(key, str):
+                    raise ValueError("'name' and 'episode' should say which episode.")
+                if not (image is None or isinstance(image, str)):
+                    raise ValueError("'image' should be a picture in base64, or null.")
+                picture = base64.b64decode(image, validate=True) if image is not None else None
+                result = self.service.set_icon(name, key, picture)
+            except ValueError as exc:  # IconError and a bad base64 are both one
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            except (ConfigError, library.LibraryError, OSError) as exc:
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+                return
+            if result is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "No such episode."})
+            else:
+                self._json(HTTPStatus.OK, result)
         elif path == "/api/podcast":
             name = body.get("name")
             try:

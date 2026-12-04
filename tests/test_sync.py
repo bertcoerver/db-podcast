@@ -347,3 +347,47 @@ def test_unreadable_cover_goes_up_as_it_is(library, tmp_path):
     sync(library, remote, feed_dir=tmp_path / "work")
 
     assert remote.files["show/cover.png"] == content_hash(cover)
+
+
+def test_an_icon_given_to_an_episode_goes_to_dropbox_and_into_the_feed(library):
+    from db_podcast.icons import Icons
+    from db_podcast.library import scan
+
+    from .test_icons import png
+
+    remote = FakeRemote()
+    feeds = library.parent / "feeds"
+    icons = Icons(library.parent / "icons")
+    plain = sync(library, remote, feed_dir=feeds, icons=icons)[0]
+    before = (feeds / "show" / "feed.xml").read_bytes()
+    assert b"icon" not in before and b"xmlns:dbp" not in before  # nothing given: the feed as it always was
+
+    (podcast,) = scan(library)
+    first = next(e for e in podcast.episodes if e.audio.name == "first.mp3")
+    icons.give(podcast, first, png(16))
+    remote.uploads.clear()
+    sync(library, remote, feed_dir=feeds, icons=icons)
+    assert remote.uploads == ["show/first.mp3.icon.png", "show/feed.xml"]
+
+    ns = {"dbp": "https://github.com/bertcoerver/db-podcast"}
+    items = ET.parse(feeds / "show" / "feed.xml").getroot().findall("channel/item")
+    found = {item.findtext("title"): item.find("dbp:icon", ns) for item in items}
+    assert found["second"] is None
+    assert found["The first"].get("href") == remote.links["show/first.mp3.icon.png"]
+    assert (found["The first"].get("width"), found["The first"].get("height")) == ("16", "16")
+    old = found["The first"].get("hash")
+
+    # Another picture: the same place in Dropbox, and the feed says it changed.
+    icons.give(podcast, first, png(16, lambda x, y: (0, 0, 255, 255)))
+    remote.uploads.clear()
+    sync(library, remote, feed_dir=feeds, icons=icons)
+    assert remote.uploads == ["show/first.mp3.icon.png", "show/feed.xml"]
+    again = ET.parse(feeds / "show" / "feed.xml").getroot().find("channel/item/dbp:icon/..", ns)
+    assert again.find("dbp:icon", ns).get("hash") != old
+
+    # Taken away: gone from Dropbox, and the feed is as it was before.
+    icons.take(podcast, first)
+    sync(library, remote, feed_dir=feeds, icons=icons)
+    assert "show/first.mp3.icon.png" not in remote.files
+    assert (feeds / "show" / "feed.xml").read_bytes() == before
+    assert plain.feed_url

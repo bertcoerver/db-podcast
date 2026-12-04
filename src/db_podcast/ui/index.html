@@ -84,6 +84,18 @@
   .savebar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 14px; margin-top: 12px; }
   .hidden { display: none !important; }
   code { background: var(--code); border-radius: 4px; padding: 0 4px; font-size: 13px; }
+  img.art { display: block; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; background: var(--code); }
+  img.art.big { width: 96px; height: 96px; border-radius: 10px; flex: none; }
+  span.art { display: block; width: 40px; height: 40px; }
+  td.art, th.art { width: 48px; padding-right: 0; }
+  /* A Yoto player's display: sixteen by sixteen, on black. */
+  img.icon { display: block; width: 48px; height: 48px; border-radius: 4px; background: #000; image-rendering: pixelated; flex: none; }
+  span.icon { display: block; width: 48px; height: 48px; flex: none; }
+  td.icon { white-space: nowrap; cursor: default; }
+  td.icon .cell { display: flex; gap: 8px; align-items: center; }
+  td.icon .cell div { display: grid; gap: 4px; justify-items: start; }
+  .titled { display: flex; gap: 14px; align-items: flex-start; }
+  .titled > div { flex: 1; min-width: 0; }
 </style>
 </head>
 <body>
@@ -129,8 +141,8 @@
       <h2>Podcasts <span class="spacer"></span><button class="small" id="refresh">Refresh</button></h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th class="pub">Publish</th><th>Podcast</th><th class="num">Episodes</th><th>Newest</th><th>Subscribe with</th></tr></thead>
-          <tbody id="podcasts"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
+          <thead><tr><th class="pub">Publish</th><th class="art"></th><th>Podcast</th><th class="num">Episodes</th><th>Newest</th><th>Subscribe with</th></tr></thead>
+          <tbody id="podcasts"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
         </table>
       </div>
       <p class="muted" style="margin-bottom:0">Everything fetchit has filed under <code>podcasts/</code> and <code>shows/</code>. Switch a podcast on to publish it; it then gets a tab above, where you choose its episodes. A podcast new in the library starts switched off; click it to look at its episodes first. A feed URL appears after the first sync, and stays the same for as long as the podcast is published.</p>
@@ -143,6 +155,7 @@
   </div>
 
   <div id="view-podcast" class="stack hidden"></div>
+  <input type="file" id="icon-file" accept="image/*" class="hidden" aria-label="A picture for the episode's icon">
 </main>
 
 <script>
@@ -226,6 +239,23 @@ function urlField(p, id) {
   return `<div class="url"><input readonly value="${esc(p.url)}" id="${id}"><button class="small" data-copy="${id}">Copy</button></div>`;
 }
 
+// A podcast's artwork, or an episode's, as the server hands it out small.
+function artImg(name, key, has, big) {
+  if (!has) return big ? "" : `<span class="art"></span>`;
+  const q = "name=" + encodeURIComponent(name) + (key ? "&episode=" + encodeURIComponent(key) : "") + "&size=" + (big ? 192 : 80);
+  return `<img class="art${big ? " big" : ""}" loading="lazy" alt="" src="api/art?${q}">`;
+}
+
+// An episode's 16×16 icon, and the buttons to give it another.
+let iconVersion = 0;       // bumped when an icon changes, so the browser asks again
+function iconCell(name, e, i) {
+  const img = e.icon ? `<img class="icon" loading="lazy" alt="${e.icon === "given" ? "Its own icon" : "Its artwork, scaled down"}"
+    title="${e.icon === "given" ? "The icon you gave it" : "Its artwork scaled down to 16×16"}"
+    src="api/icon?name=${encodeURIComponent(name)}&episode=${encodeURIComponent(e.key)}&v=${iconVersion}">` : `<span class="icon"></span>`;
+  return `<div class="cell">${img}<div><button class="small" data-icon="${i}">${e.icon === "given" ? "Replace" : "Choose"}…</button>
+    ${e.icon === "given" ? `<button class="small" data-icon-reset="${i}">Reset</button>` : ""}</div></div>`;
+}
+
 // A published audio podcast as a playlist on a Yoto player; nothing when Yoto is not set up.
 function yotoField(p) {
   if (!status || !status.yoto || !status.yoto.configured || !p.published || p.kind === "shows") return "";
@@ -247,7 +277,7 @@ async function loadPodcasts() {
   try {
     ({podcasts} = await api("api/podcasts"));
   } catch (e) {
-    $("podcasts").innerHTML = `<tr><td colspan="5" class="bad">${esc(e.message)}</td></tr>`;
+    $("podcasts").innerHTML = `<tr><td colspan="6" class="bad">${esc(e.message)}</td></tr>`;
     return;
   }
   renderTabs();
@@ -255,7 +285,7 @@ async function loadPodcasts() {
 }
 
 function renderPodcasts() {
-  if (!podcasts.length) { $("podcasts").innerHTML = `<tr><td colspan="5" class="muted">Nothing with audio or video in the library yet.</td></tr>`; return; }
+  if (!podcasts.length) { $("podcasts").innerHTML = `<tr><td colspan="6" class="muted">Nothing with audio or video in the library yet.</td></tr>`; return; }
   $("podcasts").innerHTML = podcasts.map((p, i) => {
     const name = `<b>${esc(p.title)}</b>` + (p.kind ? ` <span class="pill">${esc(p.kind)}</span>` : "")
       + (p.title !== p.name ? `<br><span class="muted">${esc(p.name)}</span>` : "");
@@ -263,7 +293,7 @@ function renderPodcasts() {
                               : `<span class="muted">${p.episodes}</span>`;
     const toggle = `<label title="${p.published ? "Published: click to stop publishing" : "Not published: click to publish"}">
       <input type="checkbox" data-publish="${i}" ${p.published ? "checked" : ""} aria-label="Publish ${esc(p.title)}"></label>`;
-    return `<tr class="link ${p.published ? "" : "off"}" data-open="${esc(p.name)}"><td class="pub">${toggle}</td><td>${name}</td><td class="num">${count}</td>
+    return `<tr class="link ${p.published ? "" : "off"}" data-open="${esc(p.name)}"><td class="pub">${toggle}</td><td class="art">${artImg(p.name, null, p.art)}</td><td>${name}</td><td class="num">${count}</td>
       <td>${esc(p.newest || "—")}<br><span class="muted">${esc(day(p.newest_date))}</span></td><td>${urlField(p, "u" + i)}</td></tr>`;
   }).join("");
 }
@@ -305,11 +335,13 @@ function renderPodcast() {
   const seasons = episodes.some(e => e.season);
   const ticked = episodes.filter(e => e.included);
   const tickedBytes = ticked.reduce((n, e) => n + e.bytes, 0);
+  const icons = p.kind !== "shows";   // a Yoto player plays no video
   const unpublishNote = !p.published && p.url
     ? `<p class="warn" style="margin:10px 0 0">Switched off: the next sync deletes it from Dropbox, and whoever subscribed to it gets nothing new. Switched on again later, it gets a new subscribe URL.</p>` : "";
 
   $("view-podcast").innerHTML = `
     <section>
+      <div class="titled">${artImg(p.name, null, p.art, true)}<div>
       <h2 class="big">${esc(p.title)} ${p.kind ? `<span class="pill">${esc(p.kind)}</span>` : ""}</h2>
       <div class="switches">
         <label class="switch"><input type="checkbox" id="pub" ${p.published ? "checked" : ""}>
@@ -321,6 +353,7 @@ function renderPodcast() {
       </div>
       <label class="switch" style="margin-top:12px;align-items:center"><span style="min-width:90px" class="muted">Category</span>
         <select id="cat">${(shown.categories || []).map(c => `<option ${c === p.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+      </div></div>
       ${unpublishNote}
       ${p.published ? `<dl style="margin-top:14px"><dt>Subscribe with</dt><dd>${urlField(p, "u-open")}</dd>${yotoField(p)}</dl>` : ""}
     </section>
@@ -330,14 +363,17 @@ function renderPodcast() {
         <span class="spacer"></span>
         <button class="small" data-all="1">Tick all</button><button class="small" data-all="0">Untick all</button></h2>
       ${episodes.length ? `<div class="table-wrap"><table class="episodes">
-        <thead><tr><th class="tick"></th><th>Episode</th><th>Date</th><th class="num">Length</th><th class="num">Size</th></tr></thead>
+        <thead><tr><th class="tick"></th><th class="art"></th><th>Episode</th>${icons ? `<th title="What a Yoto player's display shows while the episode plays">Icon 16×16</th>` : ""}<th>Date</th><th class="num">Length</th><th class="num">Size</th></tr></thead>
         <tbody>${episodes.map((e, i) => `<tr data-i="${i}" class="${e.included ? "" : "off"}">
           <td class="tick"><input type="checkbox" data-i="${i}" ${e.included ? "checked" : ""} aria-label="Publish ${esc(e.title)}"></td>
+          <td class="art">${artImg(p.name, e.key, e.art)}</td>
           <td>${esc(e.title)}${seasons && e.season ? ` <span class="pill">${esc(e.season)}</span>` : ""}${e.number != null ? ` <span class="muted">#${e.number}</span>` : ""}</td>
+          ${icons ? `<td class="icon">${iconCell(p.name, e, i)}</td>` : ""}
           <td style="white-space:nowrap">${esc(day(e.published))}</td>
           <td class="num">${length(e.duration)}</td>
           <td class="num">${size(e.bytes)}</td></tr>`).join("")}</tbody></table></div>`
         : `<p class="muted">Nothing to play in it yet.</p>`}
+      ${icons && episodes.length ? `<p class="muted" style="margin:10px 0 0;font-size:13px">The icon is what a Yoto player's display shows while the episode plays: 16 by 16 pixels. Without one of its own an episode shows its artwork scaled down. Choose a 16×16 picture to have it shown pixel for pixel; a larger one is scaled down. <span id="icon-msg"></span></p>` : ""}
       <div class="savebar"><span id="saved" class="muted">${p.published
         ? `Ticked episodes go to Dropbox ${nextSync()}; unticked ones are taken out of it. Shift-click ticks a range.`
         : "Not published, so none of it is in Dropbox. The ticks are kept for when it is."}</span>
@@ -399,6 +435,9 @@ $("view-podcast").addEventListener("click", (ev) => {
     shown.episodes.forEach((_, i) => tick(i, t.dataset.all === "1"));
     changed(); return;
   }
+  if (t.dataset.icon !== undefined) { iconFor = Number(t.dataset.icon); $("icon-file").value = ""; $("icon-file").click(); return; }
+  if (t.dataset.iconReset !== undefined) { setIcon(Number(t.dataset.iconReset), null); return; }
+  if (t.closest("td.icon")) return;   // not a tick
   const row = t.closest("table.episodes tbody tr");
   if (!row) return;
   const i = Number(row.dataset.i);
@@ -426,6 +465,36 @@ $("view-podcast").addEventListener("change", (ev) => {
     dirty = true;
     flush();
   }
+});
+
+// ---- icons ------------------------------------------------------------------
+
+let iconFor = null;        // index of the episode a picture is being chosen for
+
+async function setIcon(i, image) {
+  const e = shown && shown.episodes[i];
+  if (!e) return;
+  const name = shown.podcast.name;
+  const say = (html) => { const el = $("icon-msg"); if (el) el.innerHTML = html; };
+  try {
+    const {icon} = await api("api/icon", {method: "POST", body: {name, episode: e.key, image}});
+    if (!shown || shown.podcast.name !== name) return;
+    e.icon = icon; iconVersion++;
+    const cell = $("view-podcast").querySelector(`tr[data-i="${i}"] td.icon`);
+    if (cell) cell.innerHTML = iconCell(name, e, i);
+    say(`<span class="ok">Saved.</span> The feed${shown.podcast.yoto ? " and the Yoto playlist follow" : " follows"} ${nextSync()}.`);
+  } catch (err) {
+    say(`<span class="bad">${esc(e.title)}: ${esc(err.message)}</span>`);
+  }
+}
+
+$("icon-file").addEventListener("change", () => {
+  const file = $("icon-file").files[0], i = iconFor;
+  if (!file || i === null) return;
+  if (file.size > 2e6) { const el = $("icon-msg"); if (el) el.innerHTML = `<span class="bad">That picture is over 2 MB; an icon is 16 by 16 pixels.</span>`; return; }
+  const reader = new FileReader();
+  reader.onload = () => setIcon(i, String(reader.result).split(",")[1] || "");
+  reader.readAsDataURL(file);
 });
 
 // Leaving within the half second before a save: send it anyway.

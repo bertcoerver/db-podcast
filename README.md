@@ -170,6 +170,13 @@ the callback URL `http://127.0.0.1:8787/callback` and the scopes
 `user:content:manage` and `offline_access`. See
 [the add-on's docs](addon/DOCS.md#playing-a-podcast-on-a-yoto-player).
 
+The icon an episode shows on the player's display is 16 by 16 pixels: its
+artwork scaled down, unless you give it one of its own in the podcast's tab
+(**Choose…**). Those icons are kept in an `icons` folder beside the choices,
+go to Dropbox as `<audio file>.icon.png`, and are named in the feed as
+`<dbp:icon href="…" width="16" height="16" hash="…"/>` in db-podcast's own
+namespace, which podcast apps skip.
+
 ## Running it on Home Assistant
 
 [`addon/`](addon/DOCS.md) is a Home Assistant add-on that syncs on a schedule,

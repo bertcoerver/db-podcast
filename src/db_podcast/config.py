@@ -46,6 +46,11 @@ class Config:
     owner_email: str | None = None
     """The address the feeds name as their owner; Apple asks for one."""
 
+    @property
+    def icons(self) -> Path:
+        """The folder with the 16×16 icons given to episodes (see :mod:`db_podcast.icons`)."""
+        return self.selection.with_name("icons")
+
     def credentials(self) -> tuple[str, str]:
         """Return the app key and refresh token, or say how to get them."""
         if not self.app_key or not self.refresh_token:

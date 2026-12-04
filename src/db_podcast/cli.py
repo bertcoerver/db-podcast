@@ -28,6 +28,7 @@ from db_podcast.config import (
     get_config,
     save_dotenv,
 )
+from db_podcast.icons import Icons
 from db_podcast.remote import DropboxRemote, RemoteError, authorization
 from db_podcast.selection import Selection
 
@@ -59,6 +60,7 @@ def _cmd_sync(args: argparse.Namespace, config: Config) -> int:
         names=args.feed,
         selection=_selection(config),
         owner_email=config.owner_email,
+        icons=Icons(config.icons),
     )
     if not published:
         logger.warning("No podcasts found in %s.", config.library)

@@ -141,6 +141,13 @@ card no longer depends on Dropbox's links after that. The tick can be changed
 later: change it and press **Update now**. Copies stay in your Yoto account;
 db-podcast cannot delete them.
 
+While an episode plays, the player's display shows its icon: 16 by 16 pixels.
+By default that is the episode's artwork scaled down, which rarely reads well.
+In the podcast's tab, **Choose…** beside an episode gives it a picture of your
+own instead: a 16×16 picture is shown pixel for pixel, a larger one is scaled
+down. **Reset** goes back to the artwork. The change reaches the feed and the
+playlist at the next sync. The icons are kept in `/data/icons`.
+
 A podcast you stop publishing keeps its playlist in Yoto, but the files it
 plays are gone from Dropbox; delete the playlist in Yoto's app.
 

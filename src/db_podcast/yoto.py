@@ -68,6 +68,7 @@ TRANSCODE_WAIT = 600  # seconds to give Yoto to transcode one episode
 TRANSCODE_EVERY = 3
 CARD_ID = re.compile(r"^[A-Za-z0-9]{5}$")
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
+DBP = "{https://github.com/bertcoerver/db-podcast}"
 FORMATS = {
     "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/mp4": "aac", "audio/aac": "aac",
     "audio/x-m4a": "aac", "audio/m4a": "aac", "audio/ogg": "ogg", "audio/opus": "opus",
@@ -115,6 +116,15 @@ class Track:
     image: str = ""
     guid: str = ""
     """What the feed calls the episode; the same for as long as it is published."""
+    icon: str = ""
+    """The 16×16 picture the episode was given, if the feed has one."""
+    icon_hash: str = ""
+    """What is in it: the picture can change under the same URL."""
+
+    @property
+    def icon_key(self) -> str:
+        """What the icon Yoto was sent for this episode is remembered under."""
+        return f"{self.icon}#{self.icon_hash}" if self.icon else ""
 
 
 @dataclass
@@ -172,6 +182,7 @@ def parse_feed(xml: bytes) -> Feed:
         mime = (enclosure.get("type") or "").lower()
         if mime and not mime.startswith("audio/"):
             continue
+        icon = item.find(DBP + "icon")
         tracks.append(Track(
             title=_text(item, "title") or "Untitled",
             url=enclosure.get("url"),
@@ -180,6 +191,8 @@ def parse_feed(xml: bytes) -> Feed:
             duration=_seconds(_text(item, ITUNES + "duration")),
             image=_image(item),
             guid=_text(item, "guid") or enclosure.get("url"),
+            icon=(icon.get("href") or "") if icon is not None else "",
+            icon_hash=(icon.get("hash") or "") if icon is not None else "",
         ))
     return Feed(
         title=_text(channel, "title"),
@@ -201,7 +214,9 @@ def build(feed: Feed, *, icons: dict[str, str] | None = None, cover: str | None 
           card_id: str | None = None, audio: dict[str, dict] | None = None) -> dict:
     """The body of ``POST /content``: a chapter per episode, a track per chapter.
 
-    ``icons`` maps a picture's URL to the id Yoto gave its 16×16 copy. The
+    ``icons`` maps a picture's URL to the id Yoto gave its 16×16 copy; an
+    episode given an icon of its own shows that, under :attr:`Track.icon_key`,
+    and any other its artwork. The
     shape is the one in https://yoto.dev/myo/uploading-to-cards/, with the
     streaming track of https://yoto.dev/myo/streaming-tracks/ — which Yoto
     accepted, and its app played, on 4 December 2026.
@@ -226,7 +241,7 @@ def build(feed: Feed, *, icons: dict[str, str] | None = None, cover: str | None 
         else:
             entry.update({"trackUrl": track.url, "type": "stream", "format": _format(track),
                           "duration": track.duration, "fileSize": track.size})
-        icon = icons.get(track.image or feed.image)
+        icon = icons.get(track.icon_key) or icons.get(track.image or feed.image)
         if icon:
             chapter["display"] = {"icon16x16": "yoto:#" + icon}
             entry["display"] = {"icon16x16": "yoto:#" + icon}
@@ -423,16 +438,23 @@ class Yoto:
                 logger.warning("Yoto: no cover: %s", exc)
         return data["covers"].get(url)
 
-    def _icon(self, url: str, data: dict) -> None:
-        if not url or url in data["icons"]:
+    def _icon(self, url: str, data: dict, key: str | None = None) -> None:
+        """Send Yoto the picture at ``url`` as an icon, unless it has it.
+
+        ``key``: the picture is a 16×16 icon already, remembered under this
+        and kept pixel for pixel; without it Yoto scales the picture down.
+        """
+        if not url or (key or url) in data["icons"]:
             return
         try:
-            picture = self._fetch(url, "An episode's artwork")
+            picture = self._fetch(url, "An episode's icon" if key else "An episode's artwork")
             # The picture is the body itself. Yoto's guide shows a multipart
             # form, which the API answers with "A binary image file is required".
-            answer = self._call("POST", "/media/displayIcons/user/me/upload?autoConvert=true",
-                                data=picture.body, content_type=picture.content_type.split(";")[0] or "image/png")
-            data["icons"][url] = answer["displayIcon"]["mediaId"]
+            convert = "false" if key else "true"
+            answer = self._call("POST", f"/media/displayIcons/user/me/upload?autoConvert={convert}",
+                                data=picture.body,
+                                content_type="image/png" if key else picture.content_type.split(";")[0] or "image/png")
+            data["icons"][key or url] = answer["displayIcon"]["mediaId"]
         except (YotoError, KeyError) as exc:
             logger.warning("Yoto: no icon: %s", exc)
 
@@ -518,7 +540,10 @@ class Yoto:
             copies = self._copies(name, feed, data) if upload else None
             cover = self._cover(feed.image, data)
             for track in feed.tracks:
-                self._icon(track.image or feed.image, data)
+                if track.icon:
+                    self._icon(track.icon, data, track.icon_key)
+                if track.icon_key not in data["icons"]:  # none given, or Yoto would not take it
+                    self._icon(track.image or feed.image, data)
             body = build(feed, icons=data["icons"], cover=cover, card_id=card_id, audio=copies)
             digest = _digest(body)
             if card_id and known.get("card_id") == card_id and known.get("digest") == digest:
