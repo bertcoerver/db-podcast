@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Choose an episode's icon from Yoto's own, and copy the artwork's address
+
 ## 0.6.0
 
 - Show artwork in the panel, and let an episode have its own 16×16 icon
