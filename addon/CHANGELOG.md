@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Make a published podcast a playlist on a Yoto player
+
 ## 0.4.2
 
 - Link to the feed and the artwork on Dropbox's content host too
