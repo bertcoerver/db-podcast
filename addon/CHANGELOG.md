@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- Show artwork in the panel, and let an episode have its own 16×16 icon
+
 ## 0.5.0
 
 - Make a published podcast a playlist on a Yoto player
