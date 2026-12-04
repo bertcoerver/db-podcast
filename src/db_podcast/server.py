@@ -205,6 +205,9 @@ class Service:
         self._queued = False
         self._log = _JobLog()
         self.urls: dict[str, str] = self._load_urls()
+        # Where each published picture is, to copy from the GUI; see sync.Published.art.
+        self.art_file = self.urls_file.with_name("art-urls.json")
+        self.art_urls: dict[str, dict[str, str]] = self._load_art()
         # The library as last read, for the pictures a page asks for one by one.
         self._scan_lock = threading.Lock()
         self._scan: tuple[float, Path, list[library.Podcast]] | None = None
@@ -253,11 +256,21 @@ class Service:
     def _save_urls(self) -> None:
         try:
             self.urls_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.urls_file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.urls, ensure_ascii=False, indent=1), encoding="utf-8")
-            tmp.replace(self.urls_file)
+            for path, what in ((self.urls_file, self.urls), (self.art_file, self.art_urls)):
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(what, ensure_ascii=False, indent=1), encoding="utf-8")
+                tmp.replace(path)
         except OSError as exc:
             logger.warning("Could not keep the feed URLs in %s: %s", self.urls_file, exc)
+
+    def _load_art(self) -> dict[str, dict[str, str]]:
+        try:
+            data = json.loads(self.art_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(name): {str(k): str(v) for k, v in art.items()} for name, art in data.items() if isinstance(art, dict)}
 
     # jobs
 
@@ -332,6 +345,7 @@ class Service:
                 )
             if not dry_run:
                 self.urls = {item.podcast.name: item.feed_url for item in published if item.feed_url}
+                self.art_urls = {item.podcast.name: item.art for item in published if item.art}
                 self._save_urls()
                 self._update_yoto()
             verb = "would be published" if dry_run else "published"
@@ -612,6 +626,7 @@ class Service:
             "category": choices.category(podcast),
             "url": self.urls.get(podcast.name),
             "art": podcast.cover is not None,
+            "art_url": self.art_urls.get(podcast.name, {}).get(""),
             "yoto": self.yoto.playlist(podcast.name) if self.yoto.configured else None,
         }
 
@@ -631,6 +646,7 @@ class Service:
                 "number": episode.number,
                 "included": choices.included(podcast, episode),
                 "art": episode.cover is not None,
+                "art_url": self.art_urls.get(podcast.name, {}).get(key),
                 "icon": _icon_state(icons, podcast, episode),
             })
         return {
@@ -769,6 +785,11 @@ class Handler(BaseHTTPRequestHandler):
                                 "image/jpeg", "private, max-age=3600")
             elif path == "/api/activity":
                 self._json(HTTPStatus.OK, {"activity": list(svc.activity)})
+            elif path == "/api/yoto/icons":
+                try:
+                    self._json(HTTPStatus.OK, {"icons": svc.yoto.library()})
+                except YotoError as exc:
+                    self._json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
             elif path == "/api/yoto/login":
                 try:
                     self._json(HTTPStatus.OK, {"url": svc.yoto.login_url()})
@@ -834,9 +855,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not (image is None or isinstance(image, str)):
                     raise ValueError("'image' should be a picture in base64, or null.")
                 picture = base64.b64decode(image, validate=True) if image is not None else None
+                if isinstance(body.get("yoto"), str):  # one of Yoto's own icons, by its id
+                    picture = self.service.yoto.library_icon(body["yoto"])
                 result = self.service.set_icon(name, key, picture)
             except ValueError as exc:  # IconError and a bad base64 are both one
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            except YotoError as exc:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
                 return
             except (ConfigError, library.LibraryError, OSError) as exc:
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})

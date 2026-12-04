@@ -86,6 +86,10 @@
   code { background: var(--code); border-radius: 4px; padding: 0 4px; font-size: 13px; }
   img.art { display: block; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; background: var(--code); }
   img.art.big { width: 96px; height: 96px; border-radius: 10px; flex: none; }
+  button.art { display: block; padding: 0; border: 0; background: none; border-radius: 6px; line-height: 0; cursor: copy; }
+  button.art:hover img, button.art:focus-visible img { outline: 2px solid var(--accent); }
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 10; background: var(--text); color: var(--bg);
+           border-radius: 999px; padding: 6px 14px; font-size: 14px; pointer-events: none; }
   span.art { display: block; width: 40px; height: 40px; }
   td.art, th.art { width: 48px; padding-right: 0; }
   /* A Yoto player's display: sixteen by sixteen, on black. */
@@ -94,6 +98,18 @@
   td.icon { white-space: nowrap; cursor: default; }
   td.icon .cell { display: flex; gap: 8px; align-items: center; }
   td.icon .cell div { display: grid; gap: 4px; justify-items: start; }
+  dialog { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0; border: 1px solid var(--line);
+           border-radius: 12px; background: var(--card); color: var(--text); }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog::backdrop { background: rgba(0, 0, 0, .5); }
+  dialog header { margin: 0; padding: 14px 16px 10px; align-items: center; border-bottom: 1px solid var(--line); }
+  dialog header h2 { flex: 1; margin: 0; min-width: 0; }
+  dialog .body { padding: 14px 16px; overflow: auto; display: grid; gap: 14px; }
+  dialog h3 { font-size: 14px; margin: 0 0 6px; }
+  dialog input[type=search] { font: inherit; width: 100%; color: var(--text); background: var(--code); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+  .picker { display: grid; grid-template-columns: repeat(auto-fill, 56px); gap: 6px; margin-top: 10px; }
+  .picker button { padding: 3px; border-radius: 7px; line-height: 0; }
+  .picker button:hover, .picker button:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent); }
   .titled { display: flex; gap: 14px; align-items: flex-start; }
   .titled > div { flex: 1; min-width: 0; }
 </style>
@@ -155,7 +171,22 @@
   </div>
 
   <div id="view-podcast" class="stack hidden"></div>
+  <div id="toast" class="hidden" role="status"></div>
   <input type="file" id="icon-file" accept="image/*" class="hidden" aria-label="A picture for the episode's icon">
+
+  <dialog id="icon-dialog" aria-labelledby="icon-title">
+    <header><h2 id="icon-title">Icon</h2><button class="small" id="icon-close">Close</button></header>
+    <div class="body">
+      <div class="actions"><span id="icon-now"></span>
+        <button id="icon-upload">Upload a picture…</button>
+        <button id="icon-reset">Back to its artwork</button>
+        <span id="icon-msg" style="flex-basis:100%"></span></div>
+      <div>
+        <h3>Yoto's icons <span class="muted" id="icon-count" style="font-weight:400"></span></h3>
+        <div id="icon-library"></div>
+      </div>
+    </div>
+  </dialog>
 </main>
 
 <script>
@@ -240,10 +271,29 @@ function urlField(p, id) {
 }
 
 // A podcast's artwork, or an episode's, as the server hands it out small.
-function artImg(name, key, has, big) {
+// A click on it copies the address of the full-size picture in Dropbox, once it is published.
+function artImg(name, key, has, big, url) {
   if (!has) return big ? "" : `<span class="art"></span>`;
   const q = "name=" + encodeURIComponent(name) + (key ? "&episode=" + encodeURIComponent(key) : "") + "&size=" + (big ? 192 : 80);
-  return `<img class="art${big ? " big" : ""}" loading="lazy" alt="" src="api/art?${q}">`;
+  const tip = url ? "Copy the address of the full-size artwork" : "The full-size artwork gets an address at the next sync";
+  return `<button class="art" data-art="${esc(url || "")}" title="${tip}" aria-label="${tip}"><img class="art${big ? " big" : ""}" loading="lazy" alt="" src="api/art?${q}"></button>`;
+}
+
+let toastTimer = null;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.add("hidden"), 2200);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {   // no clipboard without https: the old way
+    const box = document.createElement("textarea");
+    box.value = text; box.style.position = "fixed"; box.style.opacity = "0";
+    document.body.append(box); box.select(); document.execCommand("copy"); box.remove();
+  }
 }
 
 // An episode's 16×16 icon, and the buttons to give it another.
@@ -252,7 +302,7 @@ function iconCell(name, e, i) {
   const img = e.icon ? `<img class="icon" loading="lazy" alt="${e.icon === "given" ? "Its own icon" : "Its artwork, scaled down"}"
     title="${e.icon === "given" ? "The icon you gave it" : "Its artwork scaled down to 16×16"}"
     src="api/icon?name=${encodeURIComponent(name)}&episode=${encodeURIComponent(e.key)}&v=${iconVersion}">` : `<span class="icon"></span>`;
-  return `<div class="cell">${img}<div><button class="small" data-icon="${i}">${e.icon === "given" ? "Replace" : "Choose"}…</button>
+  return `<div class="cell">${img}<div><button class="small" data-icon="${i}">${e.icon === "given" ? "Change" : "Choose"}…</button>
     ${e.icon === "given" ? `<button class="small" data-icon-reset="${i}">Reset</button>` : ""}</div></div>`;
 }
 
@@ -293,7 +343,7 @@ function renderPodcasts() {
                               : `<span class="muted">${p.episodes}</span>`;
     const toggle = `<label title="${p.published ? "Published: click to stop publishing" : "Not published: click to publish"}">
       <input type="checkbox" data-publish="${i}" ${p.published ? "checked" : ""} aria-label="Publish ${esc(p.title)}"></label>`;
-    return `<tr class="link ${p.published ? "" : "off"}" data-open="${esc(p.name)}"><td class="pub">${toggle}</td><td class="art">${artImg(p.name, null, p.art)}</td><td>${name}</td><td class="num">${count}</td>
+    return `<tr class="link ${p.published ? "" : "off"}" data-open="${esc(p.name)}"><td class="pub">${toggle}</td><td class="art">${artImg(p.name, null, p.art, false, p.art_url)}</td><td>${name}</td><td class="num">${count}</td>
       <td>${esc(p.newest || "—")}<br><span class="muted">${esc(day(p.newest_date))}</span></td><td>${urlField(p, "u" + i)}</td></tr>`;
   }).join("");
 }
@@ -341,7 +391,7 @@ function renderPodcast() {
 
   $("view-podcast").innerHTML = `
     <section>
-      <div class="titled">${artImg(p.name, null, p.art, true)}<div>
+      <div class="titled">${artImg(p.name, null, p.art, true, p.art_url)}<div>
       <h2 class="big">${esc(p.title)} ${p.kind ? `<span class="pill">${esc(p.kind)}</span>` : ""}</h2>
       <div class="switches">
         <label class="switch"><input type="checkbox" id="pub" ${p.published ? "checked" : ""}>
@@ -366,14 +416,14 @@ function renderPodcast() {
         <thead><tr><th class="tick"></th><th class="art"></th><th>Episode</th>${icons ? `<th title="What a Yoto player's display shows while the episode plays">Icon 16×16</th>` : ""}<th>Date</th><th class="num">Length</th><th class="num">Size</th></tr></thead>
         <tbody>${episodes.map((e, i) => `<tr data-i="${i}" class="${e.included ? "" : "off"}">
           <td class="tick"><input type="checkbox" data-i="${i}" ${e.included ? "checked" : ""} aria-label="Publish ${esc(e.title)}"></td>
-          <td class="art">${artImg(p.name, e.key, e.art)}</td>
+          <td class="art">${artImg(p.name, e.key, e.art, false, e.art_url)}</td>
           <td>${esc(e.title)}${seasons && e.season ? ` <span class="pill">${esc(e.season)}</span>` : ""}${e.number != null ? ` <span class="muted">#${e.number}</span>` : ""}</td>
           ${icons ? `<td class="icon">${iconCell(p.name, e, i)}</td>` : ""}
           <td style="white-space:nowrap">${esc(day(e.published))}</td>
           <td class="num">${length(e.duration)}</td>
           <td class="num">${size(e.bytes)}</td></tr>`).join("")}</tbody></table></div>`
         : `<p class="muted">Nothing to play in it yet.</p>`}
-      ${icons && episodes.length ? `<p class="muted" style="margin:10px 0 0;font-size:13px">The icon is what a Yoto player's display shows while the episode plays: 16 by 16 pixels. Without one of its own an episode shows its artwork scaled down. Choose a 16×16 picture to have it shown pixel for pixel; a larger one is scaled down. <span id="icon-msg"></span></p>` : ""}
+      ${icons && episodes.length ? `<p class="muted" style="margin:10px 0 0;font-size:13px">The icon is what a Yoto player's display shows while the episode plays: 16 by 16 pixels. Without one of its own an episode shows its artwork scaled down. "Choose…" gives it one of Yoto's own icons, or a picture of yours: 16×16 is shown pixel for pixel, a larger one is scaled down. Either goes to the feed and the playlist ${nextSync()}.</p>` : ""}
       <div class="savebar"><span id="saved" class="muted">${p.published
         ? `Ticked episodes go to Dropbox ${nextSync()}; unticked ones are taken out of it. Shift-click ticks a range.`
         : "Not published, so none of it is in Dropbox. The ticks are kept for when it is."}</span>
@@ -435,9 +485,9 @@ $("view-podcast").addEventListener("click", (ev) => {
     shown.episodes.forEach((_, i) => tick(i, t.dataset.all === "1"));
     changed(); return;
   }
-  if (t.dataset.icon !== undefined) { iconFor = Number(t.dataset.icon); $("icon-file").value = ""; $("icon-file").click(); return; }
+  if (t.dataset.icon !== undefined) { openIcons(Number(t.dataset.icon)); return; }
   if (t.dataset.iconReset !== undefined) { setIcon(Number(t.dataset.iconReset), null); return; }
-  if (t.closest("td.icon")) return;   // not a tick
+  if (t.closest("td.icon") || t.closest("button.art")) return;   // not a tick
   const row = t.closest("table.episodes tbody tr");
   if (!row) return;
   const i = Number(row.dataset.i);
@@ -471,27 +521,98 @@ $("view-podcast").addEventListener("change", (ev) => {
 
 let iconFor = null;        // index of the episode a picture is being chosen for
 
+let library = null;        // Yoto's own icons, once asked for
+
+const iconSay = (html) => { $("icon-msg").innerHTML = html; };
+
+// The window to choose an episode's icon in: Yoto's own, or a picture of yours.
+function openIcons(i) {
+  const e = shown && shown.episodes[i];
+  if (!e) return;
+  iconFor = i;
+  $("icon-title").textContent = "Icon for " + e.title;
+  iconSay("");
+  showIconNow();
+  $("icon-search")?.remove();
+  renderLibrary();
+  $("icon-dialog").showModal();
+  if (library === null && status && status.yoto && status.yoto.signed_in) loadLibrary();
+}
+
+function showIconNow() {
+  const e = shown && shown.episodes[iconFor];
+  if (!e) return;
+  $("icon-now").innerHTML = e.icon ? `<img class="icon" alt="" src="api/icon?name=${encodeURIComponent(shown.podcast.name)}&episode=${encodeURIComponent(e.key)}&v=${iconVersion}">` : "";
+  $("icon-reset").classList.toggle("hidden", e.icon !== "given");
+}
+
+async function loadLibrary() {
+  $("icon-library").innerHTML = `<span class="muted">Loading…</span>`;
+  try {
+    ({icons: library} = await api("api/yoto/icons"));
+  } catch (err) {
+    $("icon-library").innerHTML = `<span class="bad">${esc(err.message)}</span>`;
+    return;
+  }
+  renderLibrary();
+}
+
+function renderLibrary() {
+  const box = $("icon-library");
+  $("icon-count").textContent = "";
+  if (!status || !status.yoto || !status.yoto.configured) { box.innerHTML = `<span class="muted">Yoto is not set up, so only a picture of your own can be chosen.</span>`; return; }
+  if (!status.yoto.signed_in) { box.innerHTML = `<span class="muted">Sign in to Yoto on the Overview tab to choose from its icons.</span>`; return; }
+  if (library === null) return;
+  box.innerHTML = `<input type="search" id="icon-search" placeholder="Search, e.g. rain, cat, moon" aria-label="Search Yoto's icons"><div class="picker" id="icon-grid"></div>`;
+  $("icon-search").addEventListener("input", filterLibrary);
+  filterLibrary();
+}
+
+function filterLibrary() {
+  const words = $("icon-search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = library.filter(icon => {
+    const text = (icon.title + " " + icon.tags.join(" ")).toLowerCase();
+    return words.every(w => text.includes(w));
+  });
+  $("icon-count").textContent = `${found.length} of ${library.length}`;
+  $("icon-grid").innerHTML = found.map(icon => `<button data-yoto="${esc(icon.id)}" title="${esc(icon.title || icon.tags.join(", "))}">
+    <img class="icon" loading="lazy" alt="${esc(icon.title)}" src="${esc(icon.url)}"></button>`).join("")
+    || `<span class="muted" style="grid-column:1/-1">Nothing called that.</span>`;
+}
+
+// Give the episode a picture (base64), one of Yoto's icons ({yoto: id}), or with null its artwork back.
 async function setIcon(i, image) {
   const e = shown && shown.episodes[i];
   if (!e) return;
   const name = shown.podcast.name;
-  const say = (html) => { const el = $("icon-msg"); if (el) el.innerHTML = html; };
+  const body = {name, episode: e.key, image: null};
+  if (image && typeof image === "object") body.yoto = image.yoto; else body.image = image;
   try {
-    const {icon} = await api("api/icon", {method: "POST", body: {name, episode: e.key, image}});
+    const {icon} = await api("api/icon", {method: "POST", body});
     if (!shown || shown.podcast.name !== name) return;
     e.icon = icon; iconVersion++;
     const cell = $("view-podcast").querySelector(`tr[data-i="${i}"] td.icon`);
     if (cell) cell.innerHTML = iconCell(name, e, i);
-    say(`<span class="ok">Saved.</span> The feed${shown.podcast.yoto ? " and the Yoto playlist follow" : " follows"} ${nextSync()}.`);
+    $("icon-dialog").close();
   } catch (err) {
-    say(`<span class="bad">${esc(e.title)}: ${esc(err.message)}</span>`);
+    if ($("icon-dialog").open) iconSay(`<span class="bad">${esc(err.message)}</span>`);
+    else { $("jobbar").classList.remove("hidden"); $("job-line").innerHTML = `<span class="bad">${esc(e.title)}: ${esc(err.message)}</span>`; }
   }
 }
+
+$("icon-dialog").addEventListener("click", (ev) => {
+  const t = ev.target;
+  if (t === $("icon-dialog") || t.id === "icon-close") { $("icon-dialog").close(); return; }   // the backdrop too
+  if (t.id === "icon-upload") { $("icon-file").value = ""; $("icon-file").click(); return; }
+  if (t.id === "icon-reset") { setIcon(iconFor, null); return; }
+  const pick = t.closest("[data-yoto]");
+  if (pick) { pick.disabled = true; setIcon(iconFor, {yoto: pick.dataset.yoto}).finally(() => pick.disabled = false); }
+});
 
 $("icon-file").addEventListener("change", () => {
   const file = $("icon-file").files[0], i = iconFor;
   if (!file || i === null) return;
-  if (file.size > 2e6) { const el = $("icon-msg"); if (el) el.innerHTML = `<span class="bad">That picture is over 2 MB; an icon is 16 by 16 pixels.</span>`; return; }
+  if (file.size > 2e6) { iconSay(`<span class="bad">That picture is over 2 MB; an icon is 16 by 16 pixels.</span>`); return; }
   const reader = new FileReader();
   reader.onload = () => setIcon(i, String(reader.result).split(",")[1] || "");
   reader.readAsDataURL(file);
@@ -533,6 +654,12 @@ async function watchJob(id) {
 }
 
 document.addEventListener("click", async (ev) => {
+  const art = ev.target.closest("button.art");
+  if (art) {
+    if (art.dataset.art) { await copyText(art.dataset.art); toast("Artwork address copied"); }
+    else toast("Not in Dropbox yet: sync first");
+    return;
+  }
   const b = ev.target.closest("[data-job]");
   if (b) {
     const kind = b.dataset.job;

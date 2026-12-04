@@ -82,6 +82,14 @@ class FakeWeb:
             return Response(200, b"")
         if path.startswith("/media/coverImage/"):
             return self._json({"coverImage": {"mediaUrl": "https://yoto.test/cover"}})
+        if path == "/media/displayIcons/user/yoto":
+            return self._json({"displayIcons": [
+                {"mediaId": "RAIN", "title": "Rain cloud", "publicTags": ["weather"], "url": "https://yoto.test/icons/RAIN"},
+                {"mediaId": "CAT", "url": "https://yoto.test/icons/CAT"},
+                {"title": "No id"},
+            ]})
+        if url.startswith("https://yoto.test/icons/"):
+            return Response(200, b"png of " + url.rsplit("/", 1)[1].encode(), "image/png")
         if path.startswith("/media/displayIcons/"):
             return self._json({"displayIcon": {"mediaId": f"icon{len(self.calls)}"}})
         return Response(404, b"{}")
@@ -295,3 +303,14 @@ def test_an_icon_yoto_will_not_take_falls_back_on_the_artwork(signed_in, web):
     signed_in.publish("Belles", FEED_URL)
     assert web.count("https://dropbox.test/2.png") == 1
     assert web.saved[0]["content"]["chapters"][0]["display"]["icon16x16"].startswith("yoto:#icon")
+
+
+def test_yoto_s_own_icons_are_listed_once_and_fetched_by_id(signed_in, web):
+    assert signed_in.library() == [
+        {"id": "RAIN", "title": "Rain cloud", "tags": ["weather"], "url": "https://yoto.test/icons/RAIN"},
+        {"id": "CAT", "title": "", "tags": [], "url": "https://yoto.test/icons/CAT"},
+    ]
+    assert signed_in.library_icon("CAT") == b"png of CAT"
+    assert web.count("/media/displayIcons/user/yoto") == 1
+    with pytest.raises(YotoError, match="not one of Yoto's icons"):
+        signed_in.library_icon("https://elsewhere.test/x")

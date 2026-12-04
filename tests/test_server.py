@@ -385,5 +385,38 @@ def test_artwork_and_icons_are_shown_and_an_icon_can_be_given(running):
     assert _wait(base, job)["ok"]
     assert "Bureau Buitenland/2026-11-06 - Ep.mp3.icon.png" in remote.files
 
+    # And from then on the full-size artwork has an address to copy, kept between restarts.
+    assert detail["podcast"]["art_url"] is None and detail["episodes"][0]["art_url"] is None
+    address = remote.links["bureau buitenland/2026-11-06 - ep.jpg"]
+    for again in (base, start()[0]):
+        _, after = _call(again, f"/api/podcast?name={name}")
+        assert after["podcast"]["art_url"] == address and after["episodes"][0]["art_url"] == address
+    assert _call(base, "/api/podcast?name=Other")[1]["podcast"]["art_url"] is None
+
     assert _call(base, "/api/icon", {**body, "image": None}) == (200, {"icon": "scaled"})
     assert _raw(base, f"/api/icon?name={name}&episode={key}")[2] == scaled
+
+
+def test_one_of_yoto_s_own_icons_can_be_given_to_an_episode(running):
+    from .test_icons import pixels, png
+    from .test_yoto import Response
+
+    start, _, tmp_path = running
+    client, web, answer = _yoto(tmp_path)
+    web_send = client.send
+    client.send = lambda method, url, headers=None, data=None: (
+        Response(200, png(16), "image/png") if url == "https://yoto.test/icons/RAIN" else web_send(method, url, headers, data))
+    base, _ = start(yoto=client)
+    assert _call(base, "/api/yoto/icons")[0] == 502  # not signed in
+    _, login = _call(base, "/api/yoto/login")
+    _call(base, "/api/yoto/login", {"pasted": answer(login["url"])})
+
+    status, listed = _call(base, "/api/yoto/icons")
+    assert status == 200 and [icon["id"] for icon in listed["icons"]] == ["RAIN", "CAT"]
+
+    body = {"name": "Bureau Buitenland", "episode": "2026-11-06 - Ep.mp3"}
+    assert _call(base, "/api/icon", {**body, "yoto": "NOPE"})[0] == 502
+    assert _call(base, "/api/icon", {**body, "yoto": "CAT"})[0] == 400  # what came back is no picture
+    assert _call(base, "/api/icon", {**body, "yoto": "RAIN"}) == (200, {"icon": "given"})
+    _, _, shown = _raw(base, "/api/icon?name=Bureau%20Buitenland&episode=2026-11-06%20-%20Ep.mp3")
+    assert pixels(shown) == pixels(png(16))

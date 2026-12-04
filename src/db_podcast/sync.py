@@ -16,7 +16,7 @@ import logging
 import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 from urllib.error import URLError
@@ -29,7 +29,7 @@ from db_podcast import feed
 from db_podcast import icons as icons_
 from db_podcast.library import FEED_FILE, Podcast, scan
 from db_podcast.remote import content_hash
-from db_podcast.selection import Selection
+from db_podcast.selection import Selection, episode_key
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,10 @@ class Published:
 
     podcast: Podcast
     feed_url: str | None
+    art: dict[str, str] = field(default_factory=dict)
+    """The public URL of each piece of artwork as it was published, at full
+    size: by episode (see :func:`db_podcast.selection.episode_key`), and under
+    ``""`` the podcast's own."""
 
 
 def sync(
@@ -142,7 +146,9 @@ def sync(
         feed_url = remote.url(feed_name)
         _write(feed_path, feed.build(podcast, urls, feed_url, owner_email, icon_urls))
         mirror.push(feed_path, feed_name)
-        published.append(Published(podcast, feed_url))
+        art = {"": urls[podcast.cover]} if podcast.cover else {}
+        art.update({episode_key(podcast, e): urls[e.cover] for e in podcast.episodes if e.cover})
+        published.append(Published(podcast, feed_url, art))
 
     if prune:
         mirror.prune({_key(podcast.name) for podcast in podcasts}, library_empty=not in_library)

@@ -66,6 +66,7 @@ SCOPE = "user:content:manage offline_access"
 TITLE_MAX = 140  # Yoto's limit on a playlist's title
 TRANSCODE_WAIT = 600  # seconds to give Yoto to transcode one episode
 TRANSCODE_EVERY = 3
+LIBRARY_KEPT = 3600  # seconds Yoto's list of its own icons is good for
 CARD_ID = re.compile(r"^[A-Za-z0-9]{5}$")
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 DBP = "{https://github.com/bertcoerver/db-podcast}"
@@ -281,6 +282,7 @@ class Yoto:
         self.send = send
         self.sleep = time.sleep
         self._lock = threading.RLock()
+        self._library: tuple[float, list[dict]] | None = None
         self._pending: dict[str, str] = {}  # state -> verifier, of sign-ins begun
 
     @classmethod
@@ -457,6 +459,32 @@ class Yoto:
             data["icons"][key or url] = answer["displayIcon"]["mediaId"]
         except (YotoError, KeyError) as exc:
             logger.warning("Yoto: no icon: %s", exc)
+
+    def library(self) -> list[dict]:
+        """Yoto's own 16×16 icons, the ones its app offers: ``id``, ``title``, ``tags``, ``url``.
+
+        The URLs are open to anyone. Asked of Yoto once an hour at most.
+        """
+        kept = self._library
+        if kept is None or time.monotonic() - kept[0] > LIBRARY_KEPT:
+            answer = self._call("GET", "/media/displayIcons/user/yoto")
+            found = answer.get("displayIcons") if isinstance(answer, dict) else None
+            icons = [
+                {"id": icon["mediaId"], "title": str(icon.get("title") or ""),
+                 "tags": [str(tag) for tag in icon.get("publicTags") or []], "url": icon["url"]}
+                for icon in found or []
+                if isinstance(icon, dict) and isinstance(icon.get("mediaId"), str)
+                and str(icon.get("url") or "").startswith("https://")
+            ]
+            kept = self._library = (time.monotonic(), icons)
+        return kept[1]
+
+    def library_icon(self, icon_id: str) -> bytes:
+        """The picture of one of Yoto's own icons."""
+        url = next((icon["url"] for icon in self.library() if icon["id"] == icon_id), None)
+        if url is None:
+            raise YotoError("That is not one of Yoto's icons.")
+        return self._fetch(url, "Yoto's icon").body
 
     def _upload(self, track: Track) -> dict:
         """Give Yoto a copy of ``track``, wait for it to be transcoded, and say what came of it.

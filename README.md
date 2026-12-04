@@ -172,7 +172,7 @@ the callback URL `http://127.0.0.1:8787/callback` and the scopes
 
 The icon an episode shows on the player's display is 16 by 16 pixels: its
 artwork scaled down, unless you give it one of its own in the podcast's tab
-(**Choose…**). Those icons are kept in an `icons` folder beside the choices,
+(**Choose…**): one of Yoto's own icons, or a picture of yours. Those icons are kept in an `icons` folder beside the choices,
 go to Dropbox as `<audio file>.icon.png`, and are named in the feed as
 `<dbp:icon href="…" width="16" height="16" hash="…"/>` in db-podcast's own
 namespace, which podcast apps skip.

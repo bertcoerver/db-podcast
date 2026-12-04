@@ -143,8 +143,9 @@ db-podcast cannot delete them.
 
 While an episode plays, the player's display shows its icon: 16 by 16 pixels.
 By default that is the episode's artwork scaled down, which rarely reads well.
-In the podcast's tab, **Choose…** beside an episode gives it a picture of your
-own instead: a 16×16 picture is shown pixel for pixel, a larger one is scaled
+In the podcast's tab, **Choose…** beside an episode opens a window to give it
+another: one of Yoto's own icons, which you can search by name, or a picture
+of your own. A 16×16 picture is shown pixel for pixel, a larger one is scaled
 down. **Reset** goes back to the artwork. The change reaches the feed and the
 playlist at the next sync. The icons are kept in `/data/icons`.
 
