@@ -42,6 +42,7 @@ options:
     - "07:00"
     - "15:30"
   api_token: ""
+  yoto_client_id: ""
   log_level: info
 
 schema:
@@ -70,4 +71,8 @@ schema:
   # soon as it has downloaded something — see DOCS.md. Empty: only the panel
   # may ask, and the schedule does the rest.
   api_token: password?
+  # The client ID of your app on dashboard.yoto.dev, to make a published
+  # podcast a playlist on a Yoto player — see DOCS.md. Empty: the panel says
+  # nothing of Yoto.
+  yoto_client_id: str?
   log_level: list(trace|debug|info|warning|error|fatal)

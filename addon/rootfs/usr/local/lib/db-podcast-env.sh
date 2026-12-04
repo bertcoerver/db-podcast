@@ -30,3 +30,8 @@ export DB_PODCAST_GUI_FROM="172.30.32.2"
 # address that changes, so it goes by this token instead.
 DB_PODCAST_API_TOKEN="$(jq -r '.api_token // ""' /data/options.json)"
 export DB_PODCAST_API_TOKEN
+# Yoto playlists: the app's client ID, and where the sign-in and the playlists
+# made so far are kept.
+DB_PODCAST_YOTO_CLIENT_ID="$(jq -r '.yoto_client_id // ""' /data/options.json)"
+export DB_PODCAST_YOTO_CLIENT_ID
+export DB_PODCAST_YOTO="/data/yoto.json"

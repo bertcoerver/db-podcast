@@ -126,6 +126,8 @@ Environment variables, or lines in `.env` (see `.env.example`):
 | `DB_PODCAST_OWNER_EMAIL` | | optional: the feeds' owner address (`itunes:email`), which Apple asks for |
 | `DB_PODCAST_SELECTION` | `~/.config/db-podcast/selection.json` | what is chosen in the GUI's podcast tabs |
 | `DB_PODCAST_API_TOKEN` | | optional: lets other machines `POST /api/fetched` to `db-podcast serve` with `Authorization: Bearer <token>` |
+| `DB_PODCAST_YOTO_CLIENT_ID` | | optional: the client ID of an app on dashboard.yoto.dev, for Yoto playlists (below) |
+| `DB_PODCAST_YOTO` | `~/.config/db-podcast/yoto.json` | the Yoto sign-in and the playlists made so far |
 
 ## Development
 
@@ -154,6 +156,19 @@ starts if one of the feeds is a published podcast (or one more is queued behind
 a job under way); no `feeds` at all always syncs. It answers `202`, to the GUI's
 addresses and to anyone presenting `DB_PODCAST_API_TOKEN` as a bearer token.
 See [the add-on's docs](addon/DOCS.md#syncing-as-soon-as-fetchit-downloads).
+
+### Yoto playlists
+
+With `DB_PODCAST_YOTO_CLIENT_ID` set, the GUI can make a published audio podcast
+a "make your own" playlist on a [Yoto](https://yotoplay.com) player: a track per
+episode, streamed from Dropbox or (a tick per podcast) copied to Yoto, with the
+artwork as cover and icons. Sign in
+from the GUI's Status, press **Create Yoto playlist** in a podcast's tab, and
+link the playlist to a card in Yoto's app; every sync after that brings it up
+to date. The app on <https://dashboard.yoto.dev/> has to be a public client with
+the callback URL `http://127.0.0.1:8787/callback` and the scopes
+`user:content:manage` and `offline_access`. See
+[the add-on's docs](addon/DOCS.md#playing-a-podcast-on-a-yoto-player).
 
 ## Running it on Home Assistant
 

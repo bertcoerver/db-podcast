@@ -104,6 +104,15 @@
     <section>
       <h2>Status</h2>
       <dl id="status"></dl>
+      <div id="yoto-login" class="hidden" style="margin-top:12px;font-size:14px">
+        <ol style="margin:0 0 8px;padding-left:20px">
+          <li><a id="yoto-link" target="_blank" rel="noopener">Sign in to Yoto</a> — it opens in a new tab.</li>
+          <li>After signing in, that tab shows a page that cannot be loaded, at <code>127.0.0.1:8787</code>. That is expected. Copy its whole address from the address bar.</li>
+          <li>Paste the address here:</li>
+        </ol>
+        <div class="url"><input id="yoto-pasted" placeholder="http://127.0.0.1:8787/callback?code=…" aria-label="The address Yoto sent you to"><button class="small primary" id="yoto-finish">Finish</button></div>
+        <p id="yoto-msg" class="muted" style="margin:6px 0 0"></p>
+      </div>
     </section>
 
     <section>
@@ -204,6 +213,9 @@ async function loadStatus() {
     ["Schedule", s.schedule.length ? esc(s.schedule.join(", ")) : `<span class="muted">none — only when asked</span>`],
     ["Next sync", s.running ? `<span class="warn">running now</span>` : esc(when(s.next_run))],
   ];
+  if (s.yoto && s.yoto.configured) rows.push(["Yoto", s.yoto.signed_in
+    ? `<span class="ok">signed in</span> <button class="small" id="yoto-signin">Sign in again</button>`
+    : `<span class="warn">not signed in</span> <button class="small" id="yoto-signin">Sign in</button>`]);
   $("status").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
   if (s.running && !watching) watchJob(s.running.id);
 }
@@ -212,6 +224,23 @@ function urlField(p, id) {
   if (!p.published) return `<span class="muted">not published</span>`;
   if (!p.url) return `<span class="muted">after the next sync</span>`;
   return `<div class="url"><input readonly value="${esc(p.url)}" id="${id}"><button class="small" data-copy="${id}">Copy</button></div>`;
+}
+
+// A published audio podcast as a playlist on a Yoto player; nothing when Yoto is not set up.
+function yotoField(p) {
+  if (!status || !status.yoto || !status.yoto.configured || !p.published || p.kind === "shows") return "";
+  const copies = `<label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px;cursor:pointer">
+    <input type="checkbox" id="yoto-upload" ${p.yoto && p.yoto.upload ? "checked" : ""}>
+    <small class="muted"><b>Copy the audio to Yoto</b> instead of streaming it from Dropbox. The card then keeps working without the Dropbox links. A new episode takes about half a minute to copy, once.</small></label>`;
+  let body;
+  if (!status.yoto.signed_in) body = `<span class="muted">sign in to Yoto on the Overview tab first</span>`;
+  else if (!p.url) body = `<span class="muted">after the next sync</span>`;
+  else if (p.yoto) body = `<code>${esc(p.yoto.card_id)}</code> <span class="muted">· ${p.yoto.upload ? "copied to Yoto" : "streamed from Dropbox"} · sent ${esc(when(p.yoto.updated))} · follows every sync</span>
+    <button class="small" data-job="yoto">Update now</button>${copies}`;
+  else body = `<div class="url"><button class="small" data-job="yoto">Create Yoto playlist</button>
+    <input id="yoto-card" placeholder="or the ID of a playlist to take over" style="flex:0 1 260px" maxlength="5" aria-label="ID of an existing Yoto playlist"></div>
+    <small class="muted">Link the playlist to a card in Yoto's app afterwards.</small>${copies}`;
+  return `<dt>Yoto playlist</dt><dd>${body}</dd>`;
 }
 
 async function loadPodcasts() {
@@ -293,7 +322,7 @@ function renderPodcast() {
       <label class="switch" style="margin-top:12px;align-items:center"><span style="min-width:90px" class="muted">Category</span>
         <select id="cat">${(shown.categories || []).map(c => `<option ${c === p.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
       ${unpublishNote}
-      ${p.published ? `<dl style="margin-top:14px"><dt>Subscribe with</dt><dd>${urlField(p, "u-open")}</dd></dl>` : ""}
+      ${p.published ? `<dl style="margin-top:14px"><dt>Subscribe with</dt><dd>${urlField(p, "u-open")}</dd>${yotoField(p)}</dl>` : ""}
     </section>
 
     <section class="${p.published ? "" : "dim"}">
@@ -441,11 +470,34 @@ document.addEventListener("click", async (ev) => {
     await flush();
     try {
       const job = kind === "check" ? await api("api/check", {method: "POST", body: {}})
+                : kind === "yoto" ? await api("api/yoto/playlist", {method: "POST", body: {name: current(), card_id: $("yoto-card")?.value.trim() || null, upload: $("yoto-upload")?.checked ?? null}})
                                    : await api("api/sync", {method: "POST", body: {dry_run: kind === "dry-run"}});
       watchJob(job.id);
     } catch (e) {
       $("jobbar").classList.remove("hidden");
       $("job-line").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
+    }
+    return;
+  }
+  if (ev.target.id === "yoto-signin") {
+    try {
+      const {url} = await api("api/yoto/login");
+      $("yoto-link").href = url;
+      $("yoto-pasted").value = ""; $("yoto-msg").textContent = "";
+      $("yoto-login").classList.remove("hidden");
+    } catch (e) {
+      $("jobbar").classList.remove("hidden");
+      $("job-line").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
+    }
+    return;
+  }
+  if (ev.target.id === "yoto-finish") {
+    try {
+      await api("api/yoto/login", {method: "POST", body: {pasted: $("yoto-pasted").value}});
+      $("yoto-login").classList.add("hidden");
+      await loadStatus();
+    } catch (e) {
+      $("yoto-msg").innerHTML = `<span class="bad">${esc(e.message)}</span>`;
     }
     return;
   }

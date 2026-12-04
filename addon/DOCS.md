@@ -39,6 +39,7 @@ like a password.
 | `on_start` | `wait` | `wait`, `dry-run` (say what would be uploaded and deleted) or `run`. |
 | `schedule` | `02:00`, `07:00`, `15:30` | Local times to sync at — a little after fetchit's runs. |
 | `api_token` | — | Optional. Lets fetchit start a sync as soon as it has downloaded something; see below. |
+| `yoto_client_id` | — | Optional. Lets the panel make a published podcast a playlist on a Yoto player; see below. |
 | `log_level` | `info` | |
 
 Start it, open the panel, switch on the podcasts to publish in the list, choose
@@ -107,6 +108,41 @@ Dropbox until you switch it on.
 The first time the add-on finds podcasts in the library it writes down what is
 published then — what the `feeds` option said — so updating to this version takes
 nothing off the air.
+
+## Playing a podcast on a Yoto player
+
+A published audio podcast can be a "make your own" playlist on a Yoto player:
+one track per episode, the podcast's artwork as the cover, each episode's
+artwork as the little picture on the player's display. The tracks play
+straight from Dropbox, so the player needs Wi-Fi.
+
+Once:
+
+1. On <https://dashboard.yoto.dev/> create an app of the type **public
+   client**. Give it the callback URL `http://127.0.0.1:8787/callback` and the
+   scopes `user:content:manage` and `offline_access`.
+2. Put its client ID in the `yoto_client_id` option and restart the add-on.
+3. In the panel's **Status**, press **Sign in** next to Yoto and follow the
+   three steps there. After you sign in, the browser lands on a page that
+   cannot be loaded, at `127.0.0.1:8787`. That is expected: copy that page's
+   address and paste it into the panel.
+
+Then, per podcast: open its tab and press **Create Yoto playlist**, and link
+the new playlist to a card in Yoto's app or on the player. Every sync after
+that brings the playlist up to date, so a new episode is on the card without
+another click. To take over a playlist that exists already, fill in its
+five-character ID before pressing the button.
+
+Tick **Copy the audio to Yoto** to have the playlist hold its own copies of
+the episodes instead of streaming them from Dropbox. Each episode is then
+fetched from Dropbox, sent to Yoto and converted there, once, which takes
+about half a minute an episode; the first time, that is every episode. The
+card no longer depends on Dropbox's links after that. The tick can be changed
+later: change it and press **Update now**. Copies stay in your Yoto account;
+db-podcast cannot delete them.
+
+A podcast you stop publishing keeps its playlist in Yoto, but the files it
+plays are gone from Dropbox; delete the playlist in Yoto's app.
 
 ## Things to know
 

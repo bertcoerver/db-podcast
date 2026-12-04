@@ -9,6 +9,10 @@ it is switched on or off and its episodes are ticked; those choices are kept
 in a file of db-podcast's (see :mod:`db_podcast.selection`), and the next sync
 publishes them.
 
+A published podcast can also be made a playlist on a Yoto player, from its tab
+(see :mod:`db_podcast.yoto`); every sync after that brings the playlist up to
+date.
+
 The subscribe URLs are what a sync hands back; they are kept in
 :data:`URLS_ENV`'s file so the panel still shows them after a restart. Only one
 job runs at a time. The GUI answers only the addresses in :data:`GUI_FROM_ENV`:
@@ -49,6 +53,7 @@ from db_podcast import __version__, feed, library, sync
 from db_podcast.config import ConfigError, get_config
 from db_podcast.remote import DropboxRemote, RemoteError
 from db_podcast.selection import Selection, episode_key
+from db_podcast.yoto import Yoto, YotoError
 
 logger = logging.getLogger("db_podcast")
 
@@ -168,6 +173,7 @@ class Service:
         urls_file: str = DEFAULT_URLS,
         remote_factory=None,
         api_token: str = "",
+        yoto: Yoto | None = None,
     ) -> None:
         self.library_override = library_override
         self.schedule = schedule or []
@@ -175,6 +181,8 @@ class Service:
         self.urls_file = Path(os.path.expanduser(urls_file))
         self.remote_factory = remote_factory or _dropbox
         self.api_token = api_token
+        # Without a client ID it is there, and says it is not set up.
+        self.yoto = yoto if yoto is not None else Yoto(None)
         self.activity: deque[dict] = deque(maxlen=100)
         self.jobs: dict[str, Job] = {}
         self._order: deque[str] = deque()
@@ -261,7 +269,7 @@ class Service:
             try:
                 job.result = str(work())
                 job.ok = True
-            except (ConfigError, library.LibraryError, RemoteError) as error:
+            except (ConfigError, library.LibraryError, RemoteError, YotoError) as error:
                 job.ok = False
                 job.result = str(error)
             except Exception as exc:  # reported in the GUI
@@ -311,6 +319,7 @@ class Service:
             if not dry_run:
                 self.urls = {item.podcast.name: item.feed_url for item in published if item.feed_url}
                 self._save_urls()
+                self._update_yoto()
             verb = "would be published" if dry_run else "published"
             return f"{len(published)} podcast(s) {verb}."
 
@@ -323,6 +332,42 @@ class Service:
                 threading.Thread(target=self._sync_after, args=(job,), daemon=True,
                                  name="db-podcast-queued").start()
             return job
+
+    def _update_yoto(self) -> None:
+        """Bring the Yoto playlists up to date with what was just published.
+
+        Yoto failing is a warning in the sync's log, never a failed sync: the
+        podcasts are published all the same.
+        """
+        if not self.yoto.signed_in:
+            return
+        for name in self.yoto.playlists():
+            url = self.urls.get(name)
+            if not url:
+                continue  # not published now; its playlist is left as it is
+            try:
+                action, card_id = self.yoto.publish(name, url)
+                logger.info("%s: Yoto playlist %s %s.", name, card_id, action)
+            except YotoError as exc:
+                logger.warning("%s: Yoto playlist not updated: %s", name, exc)
+
+    def yoto_playlist(self, name: str, card_id: str | None = None, upload: bool | None = None) -> Job:
+        """Make podcast ``name`` a Yoto playlist, or bring the one it has up to date.
+
+        ``upload``: copy the episodes to Yoto, or stream them; ``None`` is as it was.
+        """
+        url = self.urls.get(name)
+        if not url:
+            raise ValueError(f"{name!r} has no published feed yet; sync first.")
+
+        def work() -> str:
+            action, card = self.yoto.publish(name, url, card_id or None, upload)
+            if action == "created":
+                return (f"Yoto playlist {card} created for {name}. "
+                        "Link it to a card in Yoto's app or on the player.")
+            return f"Yoto playlist {card} {action} for {name}."
+
+        return self.start_job("yoto", work)
 
     def queued(self) -> bool:
         """Whether a sync waits for the job under way to finish."""
@@ -421,6 +466,7 @@ class Service:
             "schedule": [f"{h:02d}:{m:02d}" for h, m in self.schedule],
             "next_run": self.next_run(),
             "running": self.current().view() if self.current() else None,
+            "yoto": self.yoto.status(),
         }
 
     def podcasts(self) -> list[dict]:
@@ -488,6 +534,7 @@ class Service:
             "auto": choices.auto(podcast),
             "category": choices.category(podcast),
             "url": self.urls.get(podcast.name),
+            "yoto": self.yoto.playlist(podcast.name) if self.yoto.configured else None,
         }
 
     def _detail(self, config, choices: Selection, podcast: library.Podcast) -> dict:
@@ -614,6 +661,11 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(HTTPStatus.OK, detail)
             elif path == "/api/activity":
                 self._json(HTTPStatus.OK, {"activity": list(svc.activity)})
+            elif path == "/api/yoto/login":
+                try:
+                    self._json(HTTPStatus.OK, {"url": svc.yoto.login_url()})
+                except YotoError as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             elif path.startswith("/api/jobs/"):
                 job = svc.jobs.get(path.rsplit("/", 1)[-1])
                 if job is None:
@@ -644,6 +696,28 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.ACCEPTED, self.service.sync(dry_run=bool(body.get("dry_run"))).view())
         elif path == "/api/check":
             self._json(HTTPStatus.ACCEPTED, self.service.check().view())
+        elif path == "/api/yoto/login":
+            try:
+                self.service.yoto.finish_login(str(body.get("pasted") or ""))
+            except YotoError as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            except OSError as exc:
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"The sign-in could not be kept: {exc}"})
+                return
+            self._json(HTTPStatus.OK, self.service.yoto.status())
+        elif path == "/api/yoto/playlist":
+            name, card_id, upload = body.get("name"), body.get("card_id"), body.get("upload")
+            try:
+                if not isinstance(name, str) or not (card_id is None or isinstance(card_id, str)):
+                    raise ValueError("'name' should be a podcast's name.")
+                if not (upload is None or isinstance(upload, bool)):
+                    raise ValueError("'upload' should be true or false.")
+                job = self.service.yoto_playlist(name, (card_id or "").strip() or None, upload)
+            except ValueError as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self._json(HTTPStatus.ACCEPTED, job.view())
         elif path == "/api/podcast":
             name = body.get("name")
             try:
@@ -683,6 +757,7 @@ def serve(
         gui_from=os.environ.get(GUI_FROM_ENV, "").strip() or DEFAULT_FROM,
         urls_file=os.environ.get(URLS_ENV, "").strip() or DEFAULT_URLS,
         api_token=os.environ.get(API_TOKEN_ENV, "").strip(),
+        yoto=Yoto.from_env(),
     )
     try:
         server = make_server(service, host, port)

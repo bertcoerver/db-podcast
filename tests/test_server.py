@@ -262,3 +262,70 @@ def test_without_a_token_fetchit_news_is_for_the_gui_addresses_only(running):
     base, _ = start(gui_from="10.9.9.9")
     status, reply = _call(base, "/api/fetched", {}, headers={"Authorization": "Bearer "})
     assert status == 403
+
+
+# ---- Yoto ----------------------------------------------------------------------
+
+
+def _yoto(tmp_path):
+    from .test_yoto import FakeWeb, _answer
+
+    web = FakeWeb()
+    client = server.Yoto("client", tmp_path / "yoto.json", send=web)
+    return client, web, _answer
+
+
+def test_yoto_is_not_set_up_unless_asked_for(running):
+    start, _, _ = running
+    base, _ = start()
+    assert _call(base, "/api/status")[1]["yoto"] == {"configured": False, "signed_in": False}
+    assert _call(base, "/api/podcasts")[1]["podcasts"][0]["yoto"] is None
+    status, answer = _call(base, "/api/yoto/login")
+    assert status == 400 and "DB_PODCAST_YOTO_CLIENT_ID" in answer["error"]
+
+
+def test_signing_in_to_yoto_and_making_a_playlist_that_follows_the_syncs(running):
+    start, remote, tmp_path = running
+    client, web, answer = _yoto(tmp_path)
+    base, _ = start(yoto=client)
+    assert _call(base, "/api/status")[1]["yoto"] == {"configured": True, "signed_in": False}
+
+    # Nothing published yet, so nothing to make a playlist of.
+    status, refused = _call(base, "/api/yoto/playlist", {"name": "Bureau Buitenland"})
+    assert status == 400 and "sync first" in refused["error"]
+
+    _, login = _call(base, "/api/yoto/login")
+    status, wrong = _call(base, "/api/yoto/login", {"pasted": "https://example.test/"})
+    assert status == 400 and "no 'code'" in wrong["error"]
+    status, signed = _call(base, "/api/yoto/login", {"pasted": answer(login["url"])})
+    assert status == 200 and signed == {"configured": True, "signed_in": True}
+
+    assert _wait(base, _call(base, "/api/sync", {})[1])["ok"]
+    assert web.saved == []                               # no playlist yet: a sync leaves Yoto alone
+    feed_url = _call(base, "/api/podcasts")[1]["podcasts"][0]["url"]
+    from . import test_yoto
+    web.feed = test_yoto.FEED
+    web_send = web.__call__
+
+    def send(method, url, headers=None, data=None):     # the published feed, wherever Dropbox put it
+        return web_send(method, test_yoto.FEED_URL if url == feed_url else url, headers, data)
+
+    client.send = send
+
+    status, job = _call(base, "/api/yoto/playlist", {"name": "Bureau Buitenland"})
+    assert status == 202 and job["kind"] == "yoto"
+    job = _wait(base, job)
+    assert job["ok"] and "NEW01 created" in job["result"]
+    assert _call(base, "/api/podcasts")[1]["podcasts"][0]["yoto"]["card_id"] == "NEW01"
+
+    # From now on a sync brings it up to date.
+    web.feed = test_yoto.FEED.replace("<title>Deux</title>", "<title>Trois</title>")
+    job = _wait(base, _call(base, "/api/sync", {})[1])
+    assert job["ok"] and "Yoto playlist NEW01 updated" in job["output"]
+    assert web.saved[-1]["cardId"] == "NEW01"
+
+    # And Yoto failing does not fail the sync.
+    web.refuse["/content"] = 500
+    web.feed = test_yoto.FEED.replace("<title>Deux</title>", "<title>Quatre</title>")
+    job = _wait(base, _call(base, "/api/sync", {})[1])
+    assert job["ok"] and "Yoto playlist not updated" in job["output"]
