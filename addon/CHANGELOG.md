@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- Trim the start and the end off episodes before they go to Dropbox
+
 ## 0.6.1
 
 - Choose an episode's icon from Yoto's own, and copy the artwork's address
