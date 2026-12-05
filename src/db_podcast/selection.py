@@ -8,7 +8,9 @@ library (which is fetchit's, and read only)::
         "Bureau Buitenland": {
           "published": true,
           "auto": true,
-          "episodes": {"2026-11-06 - Ep.mp3": true, "2026-10-30 - Old.mp3": false}
+          "episodes": {"2026-11-06 - Ep.mp3": true, "2026-10-30 - Old.mp3": false},
+          "trim": {"start": 95, "end": 0},
+          "trims": {"2026-10-30 - Old.mp3": {"start": 0, "end": 0}}
         }
       }
     }
@@ -17,6 +19,10 @@ Podcasts are keyed by their name in Dropbox (:attr:`Podcast.name`), episodes by
 their path inside the podcast's folder. An episode with no choice of its own
 follows the podcast's ``auto``: with it on, an episode is published as soon as
 fetchit has it; with it off, it waits to be ticked.
+
+``trim`` is the seconds cut off the start and the end of every episode before
+it is published (see :mod:`db_podcast.trim`), ``trims`` the episodes that have
+a cut of their own instead — which may be none at all.
 
 A podcast with no entry is one that is new since the file was made, and is
 not published until it is switched on. Before there is a file at all, the
@@ -34,6 +40,7 @@ from pathlib import Path
 
 from db_podcast.feed import CATEGORIES, DEFAULT_CATEGORY
 from db_podcast.library import Episode, LibraryError, Podcast, aliases
+from db_podcast.trim import Trim
 
 
 class Selection:
@@ -137,6 +144,20 @@ class Selection:
         choice = episodes.get(episode_key(podcast, episode)) if isinstance(episodes, dict) else None
         return choice if isinstance(choice, bool) else self.auto(podcast)
 
+    def default_trim(self, podcast: Podcast) -> Trim:
+        """What is cut off every episode that has no cut of its own."""
+        return _trim(self._entry(podcast).get("trim")) or Trim()
+
+    def own_trim(self, podcast: Podcast, episode: Episode) -> Trim | None:
+        """The cut ``episode`` has of its own, if it has one; it may be no cut at all."""
+        trims = self._entry(podcast).get("trims")
+        return _trim(trims.get(episode_key(podcast, episode))) if isinstance(trims, dict) else None
+
+    def trim(self, podcast: Podcast, episode: Episode) -> Trim:
+        """What is cut off ``episode``: its own cut, or else the podcast's."""
+        own = self.own_trim(podcast, episode)
+        return own if own is not None else self.default_trim(podcast)
+
     def choose(self, podcasts: list[Podcast], everything: bool = False) -> list[Podcast]:
         """The podcasts that are published, each with only its chosen episodes.
 
@@ -189,6 +210,53 @@ class Selection:
         current.update({k: bool(v) for k, v in (episodes or {}).items() if k in current})
         entry["episodes"] = current
         self.podcasts[podcast.name] = entry
+
+    def set_trim(self, podcast: Podcast, trim: Trim | None, episodes: list[str] | None = None) -> None:
+        """Change what is cut off the episodes of ``podcast``.
+
+        Without ``episodes`` it is the podcast's cut that changes: what every
+        episode without one of its own gets, those still to come as well.
+        With ``episodes`` (see :func:`episode_key`), each of those gets
+        ``trim`` as its own. ``None`` for ``trim`` takes the cut away: the
+        podcast's, or the episodes' own, which then follow the podcast's
+        again. An episode that is to stay whole while the rest is cut gets a
+        ``Trim()`` of its own.
+        """
+        entry = dict(self._entry(podcast))
+        if "published" not in entry:
+            entry["published"] = self.published(podcast)  # pinned, as in set()
+        here = {episode_key(podcast, e) for e in podcast.episodes}
+        if episodes is None:
+            if trim:
+                entry["trim"] = trim.view()
+            else:
+                entry.pop("trim", None)
+        own = entry.get("trims")
+        # Cuts of episodes no longer in the library are let go.
+        own = {k: v for k, v in own.items() if k in here} if isinstance(own, dict) else {}
+        for key in episodes or []:
+            if key not in here:
+                continue
+            if trim is None:
+                own.pop(key, None)
+            else:
+                own[key] = trim.view()
+        if own:
+            entry["trims"] = own
+        else:
+            entry.pop("trims", None)
+        self.podcasts[podcast.name] = entry
+
+
+def _trim(value) -> Trim | None:
+    """What a file says of a cut, if it makes sense."""
+    if not isinstance(value, dict):
+        return None
+    start, end = value.get("start", 0), value.get("end", 0)
+    for number in (start, end):
+        if isinstance(number, bool) or not isinstance(number, (int, float)) or not 0 <= number < 86400:
+            return None
+    return Trim(float(start), float(end))
 
 
 def episode_key(podcast: Podcast, episode: Episode) -> str:

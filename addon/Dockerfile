@@ -17,9 +17,11 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1
 
+# ffmpeg cuts the start and the end off episodes that are trimmed.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
+        ffmpeg \
         python3 \
         python3-venv \
     && rm -rf /var/lib/apt/lists/*
@@ -35,7 +37,8 @@ RUN set -eux; \
         /opt/venv/bin/pip install --no-cache-dir /tmp/db-podcast; \
     rm -rf /tmp/db-podcast; \
     ln -sf /opt/venv/bin/db-podcast /usr/local/bin/db-podcast; \
-    db-podcast --help > /dev/null
+    db-podcast --help > /dev/null; \
+    ffmpeg -version > /dev/null
 
 COPY addon/rootfs /
 

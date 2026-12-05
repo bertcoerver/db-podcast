@@ -88,6 +88,7 @@ from disk looks deleted, and the sync would delete it from Dropbox too.
 db-podcast sync             # upload what is new or changed, delete what is gone, publish the feeds
 db-podcast sync --dry-run   # only say what would be uploaded and deleted
 db-podcast check            # fetch the published feeds and their files like an app would
+db-podcast trim "My Show"   # show, or change, what is cut off its episodes (below)
 ```
 
 `sync` ends with the URL of each feed. It stays the same for as long as the
@@ -107,6 +108,36 @@ The feed itself is built in a temporary folder and uploaded from there; nothing 
 written to the library. What Dropbox already has is compared by content, so an
 unchanged feed is not uploaded again.
 
+### Trimming episodes
+
+A long intro, or the credits after the story, can be cut off before an episode
+goes to Dropbox. This needs [ffmpeg](https://ffmpeg.org) on the machine that
+syncs.
+
+```bash
+db-podcast trim "My Show" --start 1:30              # every episode loses its first 1:30, new ones too
+db-podcast trim "My Show" --start 1:30 --end 20     # and its last 20 seconds
+db-podcast trim "My Show" --start 45 --episode "2026-11-0*" --episode "The pilot"   # only these
+db-podcast trim "My Show" --start 0 --episode "The pilot"    # this one stays whole
+db-podcast trim "My Show" --clear --episode "The pilot"      # this one follows the podcast's cut again
+db-podcast trim "My Show" --clear                   # nothing is cut any more
+db-podcast trim "My Show"                           # show what is cut now
+```
+
+A time is seconds, or `m:ss`. Without `--episode` the cut is the podcast's: for
+every episode that has none of its own, and for the ones still to come. An
+episode is named by its file or its title, ignoring case; `*` matches anything.
+The GUI of `db-podcast serve` does the same from a podcast's tab, with a player
+to find the place to cut.
+
+The cuts are kept with the other choices (`DB_PODCAST_SELECTION`), and the next
+`sync` follows them. The library's file is left as it is: a shorter copy is
+made in `DB_PODCAST_TRIMMED` and uploaded in the episode's place, under the
+same name, so the episode keeps its URL — an app that already downloaded it
+keeps what it has. The audio is not encoded again, so it loses nothing, and the
+cut lands within a few hundredths of a second of where you asked. An episode
+shorter than its cut is published whole, with a warning. Video is not trimmed.
+
 ### Bayam
 
 Bayam magazine links are a fetchit source now: put them in a feed's `urls` in
@@ -125,6 +156,7 @@ Environment variables, or lines in `.env` (see `.env.example`):
 | `DB_PODCAST_REMOTE_ROOT` | `/podcasts` | the folder in Dropbox to mirror to |
 | `DB_PODCAST_OWNER_EMAIL` | | optional: the feeds' owner address (`itunes:email`), which Apple asks for |
 | `DB_PODCAST_SELECTION` | `~/.config/db-podcast/selection.json` | what is chosen in the GUI's podcast tabs |
+| `DB_PODCAST_TRIMMED` | `~/.cache/db-podcast/trimmed` | the trimmed copies of episodes; made again when gone |
 | `DB_PODCAST_API_TOKEN` | | optional: lets other machines `POST /api/fetched` to `db-podcast serve` with `Authorization: Bearer <token>` |
 | `DB_PODCAST_YOTO_CLIENT_ID` | | optional: the client ID of an app on dashboard.yoto.dev, for Yoto playlists (below) |
 | `DB_PODCAST_YOTO` | `~/.config/db-podcast/yoto.json` | the Yoto sign-in and the playlists made so far |

@@ -29,6 +29,10 @@ map:
   #    and db-podcast never writes to it.
   - media:ro
 
+# The trimmed copies of episodes: audio, and made again when they are gone.
+backup_exclude:
+  - "trimmed/*"
+
 options:
   app_key: ""
   refresh_token: ""

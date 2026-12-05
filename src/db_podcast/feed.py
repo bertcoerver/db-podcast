@@ -39,6 +39,7 @@ def build(
     feed_url: str | None = None,
     owner_email: str | None = None,
     icons: Mapping[Path, tuple[str, str]] | None = None,
+    cuts: Mapping[Path, tuple[int, int]] | None = None,
 ) -> bytes:
     """Return the feed of ``podcast`` as XML.
 
@@ -61,6 +62,10 @@ def build(
         For each episode given a 16×16 icon, by its audio file: the icon's
         public URL, and a name for its content that changes when it does (the
         URL stays the same). They go in the feed as ``<dbp:icon>``.
+    cuts
+        For each episode that is published trimmed, by its audio file: the
+        size in bytes and the duration in seconds of what is published, which
+        are not the library file's.
 
     Returns
     -------
@@ -110,6 +115,10 @@ def build(
         ET.SubElement(channel, _itunes("image"), href=urls[podcast.cover])
 
     for episode in podcast.episodes:
+        if cuts and episode.audio in cuts:
+            size, duration = cuts[episode.audio]
+        else:
+            size, duration = episode.audio.stat().st_size, episode.duration
         item = ET.SubElement(channel, "item")
         _add(item, "title", episode.title)
         _add(item, "description", episode.description)
@@ -122,11 +131,11 @@ def build(
             item,
             "enclosure",
             url=urls[episode.audio],
-            length=str(episode.audio.stat().st_size),
+            length=str(size),
             type=episode.mime_type,
         )
-        if episode.duration is not None:
-            _add(item, _itunes("duration"), str(episode.duration))
+        if duration is not None:
+            _add(item, _itunes("duration"), str(duration))
         _add(item, _itunes("episodeType"), "full")
         if episode.number is not None:
             _add(item, _itunes("episode"), str(episode.number))

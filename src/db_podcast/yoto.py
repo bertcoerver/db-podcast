@@ -66,6 +66,7 @@ SCOPE = "user:content:manage offline_access"
 TITLE_MAX = 140  # Yoto's limit on a playlist's title
 TRANSCODE_WAIT = 600  # seconds to give Yoto to transcode one episode
 TRANSCODE_EVERY = 3
+TRIM_SEEN = 3  # seconds a copy may differ from the feed before it counts as another cut
 LIBRARY_KEPT = 3600  # seconds Yoto's list of its own icons is good for
 CARD_ID = re.compile(r"^[A-Za-z0-9]{5}$")
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
@@ -525,10 +526,10 @@ class Yoto:
         forgotten (Yoto keeps the files; there is no call to delete them).
         """
         copies = data["audio"].setdefault(name, {})
-        missing = [t for t in feed.tracks if t.guid not in copies]
+        missing = [t for t in feed.tracks if _stale(copies.get(t.guid), t)]
         for number, track in enumerate(missing, start=1):
             logger.info("%s: copying '%s' to Yoto (%d of %d)…", name, track.title, number, len(missing))
-            copies[track.guid] = self._upload(track)
+            copies[track.guid] = {**self._upload(track), "of": track.size}
             self._remember(data)
         wanted = {t.guid for t in feed.tracks}
         data["audio"][name] = {guid: copy for guid, copy in copies.items() if guid in wanted}
@@ -591,6 +592,26 @@ class Yoto:
             }
             self._remember(data)
             return ("updated" if card_id else "created"), new_id
+
+
+def _stale(copy: dict | None, track: Track) -> bool:
+    """Whether Yoto's ``copy`` is not of ``track`` as the feed has it now.
+
+    An episode keeps its name when it is trimmed, or trimmed differently, but
+    not its size, so a copy remembers the size of what it was made of (``of``).
+    A copy from before that was written down goes by its length instead, once:
+    it then gets the size written down.
+    """
+    if not copy:
+        return True
+    if "of" not in copy:
+        length = copy.get("duration")
+        known = isinstance(length, (int, float)) and length > 0 and track.duration > 0
+        if known and abs(length - track.duration) > TRIM_SEEN:
+            return True
+        copy["of"] = track.size
+        return False
+    return bool(track.size) and copy["of"] != track.size
 
 
 def _said(response: Response) -> str:

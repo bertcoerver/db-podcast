@@ -16,10 +16,12 @@ REMOTE_ROOT_ENV = "DB_PODCAST_REMOTE_ROOT"
 FEEDS_ENV = "DB_PODCAST_FEEDS"
 SELECTION_ENV = "DB_PODCAST_SELECTION"
 OWNER_EMAIL_ENV = "DB_PODCAST_OWNER_EMAIL"
+TRIMMED_ENV = "DB_PODCAST_TRIMMED"
 
 DEFAULT_LIBRARY = "~/fetchit"
 DEFAULT_REMOTE_ROOT = "/podcasts"
 DEFAULT_SELECTION = "~/.config/db-podcast/selection.json"
+DEFAULT_TRIMMED = "~/.cache/db-podcast/trimmed"
 ENV_FILE = ".env"
 
 
@@ -45,6 +47,9 @@ class Config:
     """The file with the choices made in the GUI (see :mod:`db_podcast.selection`)."""
     owner_email: str | None = None
     """The address the feeds name as their owner; Apple asks for one."""
+    trimmed: Path = Path(DEFAULT_TRIMMED).expanduser()
+    """Where the trimmed copies of episodes are kept (see :mod:`db_podcast.trim`).
+    They can be made again, so this is a cache."""
 
     @property
     def icons(self) -> Path:
@@ -72,6 +77,7 @@ def get_config(env_file: str | Path = ENV_FILE) -> Config:
         feeds=parse_feeds(os.environ.get(FEEDS_ENV)),
         selection=Path(os.environ.get(SELECTION_ENV) or DEFAULT_SELECTION).expanduser(),
         owner_email=(os.environ.get(OWNER_EMAIL_ENV) or "").strip() or None,
+        trimmed=Path(os.environ.get(TRIMMED_ENV) or DEFAULT_TRIMMED).expanduser(),
     )
 
 

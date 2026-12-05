@@ -420,3 +420,49 @@ def test_one_of_yoto_s_own_icons_can_be_given_to_an_episode(running):
     assert _call(base, "/api/icon", {**body, "yoto": "RAIN"}) == (200, {"icon": "given"})
     _, _, shown = _raw(base, "/api/icon?name=Bureau%20Buitenland&episode=2026-11-06%20-%20Ep.mp3")
     assert pixels(shown) == pixels(png(16))
+
+
+def test_episodes_are_trimmed_from_a_podcast_s_tab(running):
+    start, _, tmp_path = running
+    base, _ = start()
+    name, key = "Bureau Buitenland", "2026-11-06 - Ep.mp3"
+    query = "/api/podcast?name=Bureau%20Buitenland"
+    _, detail = _call(base, query)
+    assert detail["podcast"]["trim"] == {"start": 0.0, "end": 0.0}
+    assert detail["episodes"][0]["trim"] == {"start": 0.0, "end": 0.0, "own": False}
+    assert detail["episodes"][0]["trimmable"] is True
+
+    # The podcast's cut, for every episode; times as the page's fields have them.
+    status, detail = _call(base, "/api/trim", {"name": name, "start": "1:30", "end": 0})
+    assert status == 200 and detail["podcast"]["trim"] == {"start": 90.0, "end": 0.0}
+    assert detail["episodes"][0]["trim"] == {"start": 90.0, "end": 0.0, "own": False}
+    # One episode's own, and back to the podcast's.
+    _, detail = _call(base, "/api/trim", {"name": name, "start": 12.5, "end": 3, "episodes": [key]})
+    assert detail["episodes"][0]["trim"] == {"start": 12.5, "end": 3.0, "own": True}
+    saved = json.loads((tmp_path / "selection.json").read_text())["podcasts"][name]
+    assert saved["trim"] == {"start": 90.0, "end": 0.0} and saved["trims"] == {key: {"start": 12.5, "end": 3.0}}
+    assert saved["published"] is True
+    _, detail = _call(base, "/api/trim", {"name": name, "clear": True, "episodes": [key]})
+    assert detail["episodes"][0]["trim"] == {"start": 90.0, "end": 0.0, "own": False}
+
+    assert _call(base, "/api/trim", {"name": name, "start": "soon"})[0] == 400
+    assert _call(base, "/api/trim", {"name": name, "start": 1, "episodes": "all"})[0] == 400
+    assert _call(base, "/api/trim", {"name": "Nope", "start": 1})[0] == 404
+
+
+def test_an_episode_can_be_listened_to_and_seeked_in(running):
+    start, _, _ = running
+    base, _ = start()
+    url = base + "/api/audio?name=Bureau%20Buitenland&episode=2026-11-06%20-%20Ep.mp3"
+    with urlopen(Request(url), timeout=10) as response:
+        assert response.status == 200 and response.read() == b"ep"
+        assert response.headers["Content-Type"] == "audio/mpeg" and response.headers["Accept-Ranges"] == "bytes"
+    for asked, sent, said in (("bytes=1-", b"p", "bytes 1-1/2"), ("bytes=0-0", b"e", "bytes 0-0/2"),
+                              ("bytes=-1", b"p", "bytes 1-1/2"), ("bytes=0-99", b"ep", "bytes 0-1/2")):
+        with urlopen(Request(url, headers={"Range": asked}), timeout=10) as response:
+            assert response.status == 206 and response.read() == sent
+            assert response.headers["Content-Range"] == said
+    with pytest.raises(HTTPError) as refused:
+        urlopen(Request(url, headers={"Range": "bytes=5-"}), timeout=10)
+    assert refused.value.code == 416
+    assert _call(base, "/api/audio?name=Bureau%20Buitenland&episode=nope.mp3")[0] == 404

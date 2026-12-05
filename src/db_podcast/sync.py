@@ -27,6 +27,7 @@ from PIL import Image
 
 from db_podcast import feed
 from db_podcast import icons as icons_
+from db_podcast import trim as trim_
 from db_podcast.library import FEED_FILE, Podcast, scan
 from db_podcast.remote import content_hash
 from db_podcast.selection import Selection, episode_key
@@ -70,6 +71,7 @@ def sync(
     selection: Selection | None = None,
     owner_email: str | None = None,
     icons: icons_.Icons | None = None,
+    trimmer: trim_.Trimmer | None = None,
 ) -> list[Published]:
     """Bring ``remote`` in line with ``library`` and publish the feeds.
 
@@ -99,6 +101,10 @@ def sync(
     icons
         The 16×16 icons given to episodes. They go to Dropbox beside the
         audio, and into the feed.
+    trimmer
+        Makes the trimmed copy of each episode ``selection`` has a cut for,
+        which is uploaded in the episode's place. Nothing is trimmed when not
+        given.
 
     Returns
     -------
@@ -107,10 +113,11 @@ def sync(
     """
     if feed_dir is None:
         with tempfile.TemporaryDirectory(prefix="db-podcast-") as work:
-            return sync(library, remote, prune, dry_run, names, work, selection, owner_email, icons)
+            return sync(library, remote, prune, dry_run, names, work, selection, owner_email, icons, trimmer)
     feed_dir = Path(feed_dir)
 
     in_library = scan(library, names)
+    whole_library = names is None
     podcasts = selection.choose(in_library, everything=names is not None) if selection else in_library
     # name as the remote compares it -> (name as the remote spells it, hash)
     remote_files = {_key(name): (name, hash_) for name, hash_ in remote.list().items()}
@@ -119,9 +126,15 @@ def sync(
     published = []
     for podcast in podcasts:
         names = {path: remote_name(podcast, path) for path in podcast.files}
+        cuts = _cuts(podcast, selection, trimmer, dry_run)
         for path, name in names.items():
+            if cuts.get(path) is trim_.PENDING:
+                # A dry run, and the trimmed copy is still to be made.
+                logger.info("Would trim and upload %s", name)
+                mirror.keep(name)
+                continue
             source = artwork(path, feed_dir / podcast.name) if path == podcast.cover else path
-            mirror.push(source, name)
+            mirror.push(cuts[path].path if path in cuts else source, name)
         given = {}
         for episode in podcast.episodes:
             icon = icons.given(podcast, episode) if icons else None
@@ -136,15 +149,16 @@ def sync(
 
         urls = {path: remote.url(name) for path, name in names.items()}
         icon_urls = {audio: (remote.url(name), icons_.digest(icon)) for audio, (icon, name) in given.items()}
+        sizes = {audio: (cut.size, cut.duration) for audio, cut in cuts.items()}
         feed_path = feed_dir / podcast.name / FEED_FILE
         feed_path.parent.mkdir(parents=True, exist_ok=True)
         if _key(feed_name) not in remote_files:
             # The feed names its own URL, and a file only gets a URL once it
             # is in Dropbox. So the very first time, it goes up without one.
-            _write(feed_path, feed.build(podcast, urls, owner_email=owner_email, icons=icon_urls))
+            _write(feed_path, feed.build(podcast, urls, owner_email=owner_email, icons=icon_urls, cuts=sizes))
             mirror.push(feed_path, feed_name)
         feed_url = remote.url(feed_name)
-        _write(feed_path, feed.build(podcast, urls, feed_url, owner_email, icon_urls))
+        _write(feed_path, feed.build(podcast, urls, feed_url, owner_email, icon_urls, sizes))
         mirror.push(feed_path, feed_name)
         art = {"": urls[podcast.cover]} if podcast.cover else {}
         art.update({episode_key(podcast, e): urls[e.cover] for e in podcast.episodes if e.cover})
@@ -152,7 +166,31 @@ def sync(
 
     if prune:
         mirror.prune({_key(podcast.name) for podcast in podcasts}, library_empty=not in_library)
+    if trimmer is not None and whole_library and not dry_run:
+        trimmer.sweep()
     return published
+
+
+def _cuts(
+    podcast: Podcast, selection: Selection | None, trimmer: trim_.Trimmer | None, dry_run: bool
+) -> dict[Path, trim_.Cut]:
+    """The trimmed copy of each episode of ``podcast`` that is published trimmed.
+
+    By the episode's audio file. In a dry run nothing is trimmed, and an
+    episode whose copy is still to be made has :data:`db_podcast.trim.PENDING`.
+    An episode that cannot be trimmed is not in it, and is published whole.
+    """
+    cuts: dict[Path, trim_.Cut] = {}
+    if selection is None or trimmer is None:
+        return cuts
+    for episode in podcast.episodes:
+        cut = selection.trim(podcast, episode)
+        if not cut or not trim_.trimmable(episode.audio):
+            continue
+        made = trimmer.cut(episode.audio, cut, make=not dry_run)
+        if made is not None:
+            cuts[episode.audio] = made
+    return cuts
 
 
 def remote_name(podcast: Podcast, path: Path) -> str:

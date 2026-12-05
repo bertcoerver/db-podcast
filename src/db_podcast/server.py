@@ -13,6 +13,11 @@ A published podcast can also be made a playlist on a Yoto player, from its tab
 (see :mod:`db_podcast.yoto`); every sync after that brings the playlist up to
 date.
 
+Episodes can be trimmed from a podcast's tab as well: so much off the start
+and the end, for one episode or for all of them (see :mod:`db_podcast.trim`).
+To find where to cut, the page plays the library's own file, from
+``/api/audio``.
+
 The subscribe URLs are what a sync hands back; they are kept in
 :data:`URLS_ENV`'s file so the panel still shows them after a restart. Only one
 job runs at a time. The GUI answers only the addresses in :data:`GUI_FROM_ENV`:
@@ -58,6 +63,7 @@ from db_podcast.config import ConfigError, get_config
 from db_podcast.icons import Icons
 from db_podcast.remote import DropboxRemote, RemoteError
 from db_podcast.selection import Selection, episode_key
+from db_podcast.trim import Trim, Trimmer, available, seconds, trimmable
 from db_podcast.yoto import Yoto, YotoError
 
 logger = logging.getLogger("db_podcast")
@@ -335,6 +341,7 @@ class Service:
                 selection=self.selection(config, library.scan(config.library)),
                 owner_email=config.owner_email,
                 icons=Icons(config.icons),
+                trimmer=Trimmer(config.trimmed),
             )
             for item in published:
                 logger.info(
@@ -495,6 +502,7 @@ class Service:
             "next_run": self.next_run(),
             "running": self.current().view() if self.current() else None,
             "yoto": self.yoto.status(),
+            "ffmpeg": available(),
         }
 
     def podcasts(self) -> list[dict]:
@@ -575,6 +583,39 @@ class Service:
                     "has no icon of its own any more" if image is None else "was given an icon")
         return {"icon": _icon_state(icons, podcast, episode)}
 
+    def audio(self, name: str, key: str) -> Path | None:
+        """The library's file of episode ``key``, to listen for where to cut."""
+        _, _, episode = self._episode(name, key)
+        return episode.audio if episode is not None and episode.audio.is_file() else None
+
+    def trim(self, name: str, body: dict) -> dict | None:
+        """Change what is cut off the episodes of podcast ``name``; see :meth:`Selection.set_trim`.
+
+        ``start`` and ``end`` are seconds, or times like ``1:30``. ``episodes``
+        lists the episodes that get the cut as their own; without it, it is
+        the podcast's. ``clear`` takes the cut away instead.
+        """
+        episodes, clear = body.get("episodes"), body.get("clear")
+        if episodes is not None and not (isinstance(episodes, list) and all(isinstance(k, str) for k in episodes)):
+            raise ValueError("'episodes' should list episodes.")
+        if clear is not None and not isinstance(clear, bool):
+            raise ValueError("'clear' should be true or false.")
+        cut = None if clear else Trim(seconds(body.get("start") or 0), seconds(body.get("end") or 0))
+        config = self.config()
+        podcasts = self._scanned(config, fresh=True)
+        found = next((p for p in podcasts if p.name == name), None)
+        if found is None:
+            return None
+        self.selection(config, podcasts)
+        with self._choices:
+            choices = Selection.load(config.selection, config.feeds)
+            choices.set_trim(found, cut, episodes)
+            choices.save()
+        whose = f"{len(episodes)} episode(s)" if episodes is not None else "every episode"
+        logger.info("%s: %s for %s; Dropbox follows at the next sync.", found.name,
+                    "the cut taken away" if cut is None else str(cut), whose)
+        return self._detail(config, choices, found)
+
     def choose(self, name: str, body: dict) -> dict | None:
         """Change what is published of podcast ``name``; see :meth:`Selection.set`."""
         published, auto, category = body.get("published"), body.get("auto"), body.get("category")
@@ -627,6 +668,7 @@ class Service:
             "url": self.urls.get(podcast.name),
             "art": podcast.cover is not None,
             "art_url": self.art_urls.get(podcast.name, {}).get(""),
+            "trim": choices.default_trim(podcast).view(),
             "yoto": self.yoto.playlist(podcast.name) if self.yoto.configured else None,
         }
 
@@ -648,6 +690,10 @@ class Service:
                 "art": episode.cover is not None,
                 "art_url": self.art_urls.get(podcast.name, {}).get(key),
                 "icon": _icon_state(icons, podcast, episode),
+                # What is cut off it; `own` when that is not the podcast's cut.
+                "trim": {**choices.trim(podcast, episode).view(),
+                         "own": choices.own_trim(podcast, episode) is not None},
+                "trimmable": trimmable(episode.audio),
             })
         return {
             "podcast": self._summary(config, choices, podcast),
@@ -719,6 +765,54 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _file(self, path: Path | None, content_type: str) -> None:
+        """Send a file, or the part of it a ``Range`` asks for: a player seeks with those."""
+        try:
+            size = path.stat().st_size if path is not None else None
+        except OSError:
+            size = None
+        if size is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "No such episode."})
+            return
+        first, last, partial = 0, size - 1, False
+        unit, _, spec = (self.headers.get("Range") or "").partition("=")
+        if unit.strip().lower() == "bytes" and "," not in spec:
+            start, _, end = spec.strip().partition("-")
+            try:
+                if start:
+                    first, last = int(start), min(int(end), size - 1) if end else size - 1
+                elif end:  # the last so many bytes
+                    first = max(size - int(end), 0)
+                partial = True
+            except ValueError:
+                first, last, partial = 0, size - 1, False
+            if partial and not 0 <= first <= last:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(last - first + 1))
+        if partial:
+            self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        self.send_header("Cache-Control", "private, max-age=3600")
+        self.end_headers()
+        try:
+            with path.open("rb") as file:
+                file.seek(first)
+                left = last - first + 1
+                while left > 0:
+                    chunk = file.read(min(left, 256 * 1024))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except OSError:
+            pass  # the player stopped listening, as it does when it seeks
+
     def _allowed(self, *, token: bool = False) -> bool:
         """Whether this client may be answered; if not, it is told so.
 
@@ -783,6 +877,11 @@ class Handler(BaseHTTPRequestHandler):
                     size = (query.get("size") or [""])[0]
                     self._bytes(svc.art(name, key or None, int(size) if size.isdigit() else ART_MIN * 2),
                                 "image/jpeg", "private, max-age=3600")
+            elif path == "/api/audio":
+                query = parse_qs(urlsplit(self.path).query)
+                name, key = (query.get("name") or [""])[0], (query.get("episode") or [""])[0]
+                audio = svc.audio(name, key)
+                self._file(audio, library.MEDIA_TYPES.get(audio.suffix.lower(), "") if audio else "")
             elif path == "/api/activity":
                 self._json(HTTPStatus.OK, {"activity": list(svc.activity)})
             elif path == "/api/yoto/icons":
@@ -871,10 +970,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "No such episode."})
             else:
                 self._json(HTTPStatus.OK, result)
-        elif path == "/api/podcast":
+        elif path in ("/api/podcast", "/api/trim"):
             name = body.get("name")
+            change = self.service.trim if path == "/api/trim" else self.service.choose
             try:
-                detail = self.service.choose(name, body) if isinstance(name, str) else None
+                detail = change(name, body) if isinstance(name, str) else None
             except ValueError as exc:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return

@@ -110,6 +110,15 @@
   .picker { display: grid; grid-template-columns: repeat(auto-fill, 56px); gap: 6px; margin-top: 10px; }
   .picker button { padding: 3px; border-radius: 7px; line-height: 0; }
   .picker button:hover, .picker button:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent); }
+  td.trim { white-space: nowrap; cursor: default; }
+  td.trim .cell { display: grid; gap: 4px; justify-items: start; }
+  .cuts { display: grid; grid-template-columns: max-content 90px 1fr; gap: 8px 10px; align-items: center; }
+  .cuts input { font: inherit; width: 100%; color: var(--text); background: var(--code); border: 1px solid var(--line);
+                border-radius: 7px; padding: 4px 8px; font-variant-numeric: tabular-nums; }
+  .cuts .actions { gap: 6px; }
+  dialog audio { width: 100%; }
+  dialog p { margin: 0; }
+  @media (max-width: 520px) { .cuts { grid-template-columns: max-content 1fr; } .cuts .actions { grid-column: 1 / -1; } }
   .titled { display: flex; gap: 14px; align-items: flex-start; }
   .titled > div { flex: 1; min-width: 0; }
 </style>
@@ -187,6 +196,32 @@
       </div>
     </div>
   </dialog>
+
+  <dialog id="trim-dialog" aria-labelledby="trim-title">
+    <header><h2 id="trim-title">Trim</h2><button class="small" id="trim-close">Close</button></header>
+    <div class="body">
+      <p class="muted" id="trim-intro"></p>
+      <audio id="trim-audio" controls preload="none"></audio>
+      <div class="cuts">
+        <label for="trim-start">Cut off the start</label><input id="trim-start" inputmode="decimal" placeholder="0:00" autocomplete="off">
+        <div class="actions player"><button class="small" id="trim-start-here" title="Cut everything before the point the player is at">Up to where the player is</button>
+          <button class="small" id="trim-start-play" title="Play from the cut on">Listen from there</button></div>
+        <label for="trim-end">Cut off the end</label><input id="trim-end" inputmode="decimal" placeholder="0:00" autocomplete="off">
+        <div class="actions player"><button class="small" id="trim-end-here" title="Cut everything after the point the player is at">From where the player is</button>
+          <button class="small" id="trim-end-play" title="Play the last five seconds before the cut">Listen to where it stops</button></div>
+      </div>
+      <p id="trim-left"></p>
+      <div class="actions">
+        <span class="muted" id="trim-scope">Apply to</span>
+        <button class="primary" id="trim-one" data-scope="one">This episode</button>
+        <button id="trim-ticked" data-scope="ticked">All ticked episodes</button>
+        <button id="trim-all" data-scope="all">Every episode, and new ones</button>
+        <button id="trim-follow" data-scope="follow">Back to the podcast's cut</button>
+        <span id="trim-msg" style="flex-basis:100%"></span>
+      </div>
+      <p class="muted" style="font-size:13px">Times are seconds, or minutes and seconds like <code>1:30</code>; empty is no cut. The file in the library stays as it is: a shorter copy goes to Dropbox at the next sync, in the episode's place and under the same address. An app that has already downloaded the episode keeps what it has.</p>
+    </div>
+  </dialog>
 </main>
 
 <script>
@@ -201,6 +236,20 @@ const length = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
 };
+
+// Seconds as 1:30, and back; null for what is not a time.
+const clock = (s) => {
+  const tenths = Math.round(s * 10), whole = Math.floor(tenths / 10), frac = tenths % 10;
+  return length(whole) + (frac ? "." + frac : "");
+};
+const parseClock = (text) => {
+  const parts = text.trim().split(":").map(p => p.trim());
+  if (parts.length === 1 && !parts[0]) return 0;
+  if (parts.length > 3 || parts.some(p => !/^\d+(\.\d+)?$/.test(p))) return null;
+  if (parts.slice(1).some(p => Number(p) >= 60)) return null;
+  return Math.round(parts.reduce((t, p) => t * 60 + Number(p), 0) * 100) / 100;
+};
+const cutText = (t) => [t.start ? clock(t.start) + " off the start" : "", t.end ? clock(t.end) + " off the end" : ""].filter(Boolean).join(", ");
 
 async function api(path, options = {}) {
   const init = {...options, headers: {"Content-Type": "application/json"}};
@@ -306,6 +355,25 @@ function iconCell(name, e, i) {
     ${e.icon === "given" ? `<button class="small" data-icon-reset="${i}">Reset</button>` : ""}</div></div>`;
 }
 
+// What is cut off an episode, and the button to change it.
+function trimCell(e, i) {
+  if (!e.trimmable) return `<span class="muted">—</span>`;
+  const t = e.trim;
+  const text = [t.start ? "start −" + clock(t.start) : "", t.end ? "end −" + clock(t.end) : ""].filter(Boolean).join("<br>")
+    || (t.own ? `<span class="muted">whole</span>` : "");
+  const own = t.own ? ` <span class="pill" title="This episode's own cut, not the podcast's">own</span>` : "";
+  return `<div class="cell">${text ? `<span>${text}${own}</span>` : ""}<button class="small" data-trim="${i}">Trim…</button></div>`;
+}
+
+// An episode's length as it is published: without what is cut off it.
+function lengthCell(e) {
+  const cut = e.trimmable && e.duration != null ? e.trim.start + e.trim.end : 0;
+  if (!cut) return length(e.duration);
+  const left = Math.round(e.duration - cut);
+  if (left < 1) return `<span class="warn" title="The cut is longer than the episode, so it is published whole">${length(e.duration)} ⚠</span>`;
+  return `<span title="${length(e.duration)} before trimming">${length(left)}</span>`;
+}
+
 // A published audio podcast as a playlist on a Yoto player; nothing when Yoto is not set up.
 function yotoField(p) {
   if (!status || !status.yoto || !status.yoto.configured || !p.published || p.kind === "shows") return "";
@@ -386,6 +454,8 @@ function renderPodcast() {
   const ticked = episodes.filter(e => e.included);
   const tickedBytes = ticked.reduce((n, e) => n + e.bytes, 0);
   const icons = p.kind !== "shows";   // a Yoto player plays no video
+  const trims = episodes.some(e => e.trimmable);
+  const cut = cutText(p.trim);
   const unpublishNote = !p.published && p.url
     ? `<p class="warn" style="margin:10px 0 0">Switched off: the next sync deletes it from Dropbox, and whoever subscribed to it gets nothing new. Switched on again later, it gets a new subscribe URL.</p>` : "";
 
@@ -412,15 +482,20 @@ function renderPodcast() {
       <h2>Episodes <span class="muted">${ticked.length} of ${episodes.length} ticked · ${size(tickedBytes)}</span>
         <span class="spacer"></span>
         <button class="small" data-all="1">Tick all</button><button class="small" data-all="0">Untick all</button></h2>
+      ${trims ? `<p style="margin:0 0 10px;font-size:14px">${cut
+          ? `Every episode is trimmed: <b>${esc(cut)}</b>.` : `<span class="muted">Episodes are published whole.</span>`}
+        <button class="small" data-trim="all">${cut ? "Change" : "Trim every episode"}…</button>
+        ${status && status.ffmpeg === false ? `<span class="warn">ffmpeg is not installed where db-podcast runs: a sync that has to trim fails until it is.</span>` : ""}</p>` : ""}
       ${episodes.length ? `<div class="table-wrap"><table class="episodes">
-        <thead><tr><th class="tick"></th><th class="art"></th><th>Episode</th>${icons ? `<th title="What a Yoto player's display shows while the episode plays">Icon 16×16</th>` : ""}<th>Date</th><th class="num">Length</th><th class="num">Size</th></tr></thead>
+        <thead><tr><th class="tick"></th><th class="art"></th><th>Episode</th>${icons ? `<th title="What a Yoto player's display shows while the episode plays">Icon 16×16</th>` : ""}${trims ? `<th title="What is cut off the episode before it goes to Dropbox">Trim</th>` : ""}<th>Date</th><th class="num">Length</th><th class="num">Size</th></tr></thead>
         <tbody>${episodes.map((e, i) => `<tr data-i="${i}" class="${e.included ? "" : "off"}">
           <td class="tick"><input type="checkbox" data-i="${i}" ${e.included ? "checked" : ""} aria-label="Publish ${esc(e.title)}"></td>
           <td class="art">${artImg(p.name, e.key, e.art, false, e.art_url)}</td>
           <td>${esc(e.title)}${seasons && e.season ? ` <span class="pill">${esc(e.season)}</span>` : ""}${e.number != null ? ` <span class="muted">#${e.number}</span>` : ""}</td>
           ${icons ? `<td class="icon">${iconCell(p.name, e, i)}</td>` : ""}
+          ${trims ? `<td class="trim">${trimCell(e, i)}</td>` : ""}
           <td style="white-space:nowrap">${esc(day(e.published))}</td>
-          <td class="num">${length(e.duration)}</td>
+          <td class="num">${lengthCell(e)}</td>
           <td class="num">${size(e.bytes)}</td></tr>`).join("")}</tbody></table></div>`
         : `<p class="muted">Nothing to play in it yet.</p>`}
       ${icons && episodes.length ? `<p class="muted" style="margin:10px 0 0;font-size:13px">The icon is what a Yoto player's display shows while the episode plays: 16 by 16 pixels. Without one of its own an episode shows its artwork scaled down. "Choose…" gives it one of Yoto's own icons, or a picture of yours: 16×16 is shown pixel for pixel, a larger one is scaled down. Either goes to the feed and the playlist ${nextSync()}.</p>` : ""}
@@ -487,7 +562,8 @@ $("view-podcast").addEventListener("click", (ev) => {
   }
   if (t.dataset.icon !== undefined) { openIcons(Number(t.dataset.icon)); return; }
   if (t.dataset.iconReset !== undefined) { setIcon(Number(t.dataset.iconReset), null); return; }
-  if (t.closest("td.icon") || t.closest("button.art")) return;   // not a tick
+  if (t.dataset.trim !== undefined) { openTrim(t.dataset.trim === "all" ? null : Number(t.dataset.trim)); return; }
+  if (t.closest("td.icon") || t.closest("td.trim") || t.closest("button.art")) return;   // not a tick
   const row = t.closest("table.episodes tbody tr");
   if (!row) return;
   const i = Number(row.dataset.i);
@@ -617,6 +693,110 @@ $("icon-file").addEventListener("change", () => {
   reader.onload = () => setIcon(i, String(reader.result).split(",")[1] || "");
   reader.readAsDataURL(file);
 });
+
+// ---- trimming ---------------------------------------------------------------
+
+let trimFor = null;        // index of the episode being trimmed; null for the podcast's cut
+let stopAt = null;         // where the player stops, when listening up to a cut
+
+const trimSay = (html) => { $("trim-msg").innerHTML = html; };
+const trimAudio = () => $("trim-audio");
+// The episode's length: the player's once it knows, else what the library read.
+const trimLength = () => {
+  const e = shown && trimFor !== null ? shown.episodes[trimFor] : null;
+  return Number.isFinite(trimAudio().duration) ? trimAudio().duration : e && e.duration;
+};
+
+// The window to trim in: one episode, with a player to find the place, or the podcast's cut.
+function openTrim(i) {
+  if (!shown) return;
+  const e = i === null ? null : shown.episodes[i];
+  if (i !== null && !e) return;
+  trimFor = i; stopAt = null;
+  const t = e ? e.trim : shown.podcast.trim;
+  $("trim-title").textContent = e ? "Trim " + e.title : "Trim every episode of " + shown.podcast.title;
+  $("trim-intro").textContent = e
+    ? "Play the episode to find where to cut, or type the times."
+    : "What is cut off every episode, new ones too. An episode trimmed on its own keeps its own cut.";
+  $("trim-start").value = t.start ? clock(t.start) : "";
+  $("trim-end").value = t.end ? clock(t.end) : "";
+  const audio = trimAudio();
+  audio.classList.toggle("hidden", !e);
+  if (e) audio.src = "api/audio?name=" + encodeURIComponent(shown.podcast.name) + "&episode=" + encodeURIComponent(e.key);
+  document.querySelectorAll("#trim-dialog .player").forEach(el => el.classList.toggle("hidden", !e));
+  const ticked = shown.episodes.filter(x => x.included && x.trimmable).length;
+  $("trim-scope").classList.toggle("hidden", !e);
+  $("trim-one").classList.toggle("hidden", !e);
+  $("trim-ticked").classList.toggle("hidden", !e || ticked < 2);
+  $("trim-ticked").textContent = `All ${ticked} ticked episodes`;
+  $("trim-all").textContent = e ? "Every episode, and new ones" : "Save";
+  $("trim-all").classList.toggle("primary", !e);
+  $("trim-follow").classList.toggle("hidden", !e || !e.trim.own);
+  trimSay(status && status.ffmpeg === false ? `<span class="warn">ffmpeg is not installed where db-podcast runs: a sync that has to trim fails until it is.</span>` : "");
+  showTrimLeft();
+  $("trim-dialog").showModal();
+}
+
+function showTrimLeft() {
+  const start = parseClock($("trim-start").value), end = parseClock($("trim-end").value);
+  const el = $("trim-left");
+  if (start === null || end === null) { el.innerHTML = `<span class="bad">That is not a time like 1:30.</span>`; return; }
+  const total = trimLength();
+  if (trimFor === null || !total) { el.textContent = ""; return; }
+  const left = total - start - end;
+  el.innerHTML = left >= 1 ? `Leaves <b>${clock(left)}</b> of ${clock(total)}.`
+    : `<span class="bad">That is more than the ${clock(total)} the episode lasts.</span>`;
+}
+
+async function saveTrim(scope) {
+  const start = parseClock($("trim-start").value), end = parseClock($("trim-end").value);
+  if (start === null || end === null) { showTrimLeft(); return; }
+  if (!shown) return;
+  await flush();
+  const name = shown.podcast.name, e = trimFor === null ? null : shown.episodes[trimFor];
+  const body = {name, start, end};
+  if (scope === "one" || scope === "follow") body.episodes = [e.key];
+  if (scope === "follow") body.clear = true;
+  if (scope === "ticked") body.episodes = shown.episodes.filter(x => x.included && x.trimmable).map(x => x.key);
+  try {
+    const fresh = await api("api/trim", {method: "POST", body});
+    const k = podcasts.findIndex(x => x.name === fresh.podcast.name);
+    if (k >= 0) podcasts[k] = fresh.podcast;
+    if (shown && shown.podcast.name === name && !dirty) { shown = fresh; renderPodcast(); }
+    $("trim-dialog").close();
+    toast("Saved: Dropbox follows at the next sync");
+  } catch (err) {
+    trimSay(`<span class="bad">${esc(err.message)}</span>`);
+  }
+}
+
+$("trim-dialog").addEventListener("click", (ev) => {
+  const t = ev.target, audio = trimAudio();
+  if (t === $("trim-dialog") || t.id === "trim-close") { $("trim-dialog").close(); return; }
+  if (t.dataset.scope) { t.disabled = true; saveTrim(t.dataset.scope).finally(() => t.disabled = false); return; }
+  const start = parseClock($("trim-start").value) || 0, end = parseClock($("trim-end").value) || 0;
+  if (t.id === "trim-start-here") { $("trim-start").value = clock(audio.currentTime); showTrimLeft(); }
+  if (t.id === "trim-end-here") {
+    const total = trimLength();
+    if (total) { $("trim-end").value = clock(Math.max(total - audio.currentTime, 0)); showTrimLeft(); }
+  }
+  if (t.id === "trim-start-play") { stopAt = null; audio.currentTime = start; audio.play(); }
+  if (t.id === "trim-end-play") {
+    // The length is only known once the player has looked at the file.
+    const go = () => { stopAt = Math.max(trimLength() - end, 0); audio.currentTime = Math.max(stopAt - 5, 0); audio.play(); };
+    if (Number.isFinite(audio.duration)) go();
+    else { audio.addEventListener("loadedmetadata", go, {once: true}); audio.load(); }
+  }
+});
+$("trim-audio").addEventListener("timeupdate", () => {
+  const audio = trimAudio();
+  if (stopAt !== null && audio.currentTime >= stopAt) { audio.pause(); stopAt = null; }
+});
+$("trim-audio").addEventListener("seeking", () => { if (stopAt !== null && trimAudio().currentTime > stopAt) stopAt = null; });
+$("trim-audio").addEventListener("loadedmetadata", showTrimLeft);
+$("trim-start").addEventListener("input", showTrimLeft);
+$("trim-end").addEventListener("input", showTrimLeft);
+$("trim-dialog").addEventListener("close", () => { const a = trimAudio(); a.pause(); a.removeAttribute("src"); a.load(); stopAt = null; });
 
 // Leaving within the half second before a save: send it anyway.
 window.addEventListener("pagehide", () => {
