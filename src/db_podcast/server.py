@@ -16,7 +16,7 @@ date.
 Episodes can be trimmed from a podcast's tab as well: so much off the start
 and the end, for one episode or for all of them (see :mod:`db_podcast.trim`).
 To find where to cut, the page plays the library's own file, from
-``/api/audio``.
+``/api/audio``, and draws its waveform, from ``/api/peaks``.
 
 The subscribe URLs are what a sync hands back; they are kept in
 :data:`URLS_ENV`'s file so the panel still shows them after a restart. Only one
@@ -63,7 +63,8 @@ from db_podcast.config import ConfigError, get_config
 from db_podcast.icons import Icons
 from db_podcast.remote import DropboxRemote, RemoteError
 from db_podcast.selection import Selection, episode_key
-from db_podcast.trim import Trim, Trimmer, available, seconds, trimmable
+from db_podcast import trim as trim_
+from db_podcast.trim import Trim, Trimmer, TrimError, available, seconds, trimmable
 from db_podcast.yoto import Yoto, YotoError
 
 logger = logging.getLogger("db_podcast")
@@ -81,6 +82,7 @@ DEFAULT_URLS = "~/.cache/db-podcast/feed-urls.json"
 # Seconds a reading of the library serves the pictures of a page, and the
 # sizes in pixels the artwork is handed out at.
 SCAN_KEPT = 60
+PEAKS_KEPT = 8  # the episodes whose waveform is remembered
 ART_MIN, ART_MAX = 40, 600
 
 
@@ -216,6 +218,8 @@ class Service:
         self.art_urls: dict[str, dict[str, str]] = self._load_art()
         # The library as last read, for the pictures a page asks for one by one.
         self._scan_lock = threading.Lock()
+        self._peaks: dict[tuple, dict] = {}
+        self._peaks_lock = threading.Lock()
         self._scan: tuple[float, Path, list[library.Podcast]] | None = None
 
     def config(self):
@@ -588,10 +592,35 @@ class Service:
         _, _, episode = self._episode(name, key)
         return episode.audio if episode is not None and episode.audio.is_file() else None
 
+    def peaks(self, name: str, key: str) -> dict | None:
+        """The waveform of episode ``key``, to choose the cut on; see :func:`db_podcast.trim.peaks`.
+
+        ``seconds`` is what one peak covers, ``peaks`` a byte for each, in
+        base64. The last few are kept: reading one decodes the whole episode.
+        """
+        audio = self.audio(name, key)
+        if audio is None or not trimmable(audio):
+            return None
+        stat = audio.stat()
+        what = (str(audio), stat.st_size, stat.st_mtime_ns)
+        with self._peaks_lock:
+            found = self._peaks.get(what)
+        if found is None:
+            read = trim_.peaks(audio)
+            if read is None:
+                raise TrimError(f"ffmpeg can make nothing of {audio.name}.")
+            found = {"seconds": read[0], "peaks": base64.b64encode(read[1]).decode("ascii")}
+            with self._peaks_lock:
+                self._peaks[what] = found
+                while len(self._peaks) > PEAKS_KEPT:
+                    del self._peaks[next(iter(self._peaks))]
+        return found
+
     def trim(self, name: str, body: dict) -> dict | None:
         """Change what is cut off the episodes of podcast ``name``; see :meth:`Selection.set_trim`.
 
-        ``start`` and ``end`` are seconds, or times like ``1:30``. ``episodes``
+        ``start`` and ``end`` are seconds, or times like ``1:30``, and so are
+        ``fade_in`` and ``fade_out``: what is left fades over those. ``episodes``
         lists the episodes that get the cut as their own; without it, it is
         the podcast's. ``clear`` takes the cut away instead.
         """
@@ -600,7 +629,7 @@ class Service:
             raise ValueError("'episodes' should list episodes.")
         if clear is not None and not isinstance(clear, bool):
             raise ValueError("'clear' should be true or false.")
-        cut = None if clear else Trim(seconds(body.get("start") or 0), seconds(body.get("end") or 0))
+        cut = None if clear else Trim(*(seconds(body.get(key) or 0) for key in ("start", "end", "fade_in", "fade_out")))
         config = self.config()
         podcasts = self._scanned(config, fresh=True)
         found = next((p for p in podcasts if p.name == name), None)
@@ -882,6 +911,17 @@ class Handler(BaseHTTPRequestHandler):
                 name, key = (query.get("name") or [""])[0], (query.get("episode") or [""])[0]
                 audio = svc.audio(name, key)
                 self._file(audio, library.MEDIA_TYPES.get(audio.suffix.lower(), "") if audio else "")
+            elif path == "/api/peaks":
+                query = parse_qs(urlsplit(self.path).query)
+                try:
+                    found = svc.peaks((query.get("name") or [""])[0], (query.get("episode") or [""])[0])
+                except TrimError as exc:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+                    return
+                if found is None:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "No such episode."})
+                else:
+                    self._json(HTTPStatus.OK, found)
             elif path == "/api/activity":
                 self._json(HTTPStatus.OK, {"activity": list(svc.activity)})
             elif path == "/api/yoto/icons":

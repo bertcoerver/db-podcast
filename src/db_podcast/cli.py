@@ -98,11 +98,12 @@ def _cmd_trim(args: argparse.Namespace, config: Config) -> int:
         raise library.LibraryError(f"{args.podcast!r} is more than one podcast: {names}. Name one of them.")
     podcast = (exact or found)[0]
     selection = _selection(config)
-    changing = args.start is not None or args.end is not None or args.clear
+    times = (args.start, args.end, args.fade_in, args.fade_out)
+    changing = any(time is not None for time in times) or args.clear
     if changing:
-        if args.clear and (args.start is not None or args.end is not None):
-            raise library.LibraryError("--clear takes the cut away; leave out --start and --end.")
-        cut = None if args.clear else Trim(args.start or 0.0, args.end or 0.0)
+        if args.clear and any(time is not None for time in times):
+            raise library.LibraryError("--clear takes the cut away; leave out --start, --end and the fades.")
+        cut = None if args.clear else Trim(*(time or 0.0 for time in times))
         keys = _episodes(podcast, args.episode) if args.episode else None
         selection.set_trim(podcast, cut, keys)
         selection.save()
@@ -216,14 +217,18 @@ def _parser() -> argparse.ArgumentParser:
     trim = commands.add_parser(
         "trim",
         help="cut the start and the end off a podcast's episodes",
-        description="Cut the start and the end off a podcast's episodes before they go to Dropbox. "
-                    "Without --start, --end or --clear it only shows what is cut now. "
+        description="Cut the start and the end off a podcast's episodes before they go to Dropbox, "
+                    "and fade what is left in and out. "
+                    "Without a time or --clear it only shows what is cut now. "
                     "The library's own files are left as they are.",
     )
     trim.add_argument("podcast", help="the podcast, by its name or title")
     trim.add_argument("--start", type=_time, metavar="TIME",
                       help="cut this much off the start: seconds, or m:ss (e.g. 1:30)")
     trim.add_argument("--end", type=_time, metavar="TIME", help="cut this much off the end")
+    trim.add_argument("--fade-in", type=_time, metavar="TIME",
+                      help="fade in over this much of what is left; a copy that fades is encoded again")
+    trim.add_argument("--fade-out", type=_time, metavar="TIME", help="fade out over this much")
     trim.add_argument("--episode", action="append", metavar="NAME",
                       help="only this episode, by its file or title; * matches anything (repeatable). "
                            "Without it the cut is the podcast's: for every episode that has none of "

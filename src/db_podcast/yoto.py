@@ -122,6 +122,8 @@ class Track:
     """The 16×16 picture the episode was given, if the feed has one."""
     icon_hash: str = ""
     """What is in it: the picture can change under the same URL."""
+    fade: str = ""
+    """The seconds the episode fades in and out over, when it does: ``in/out``."""
 
     @property
     def icon_key(self) -> str:
@@ -185,6 +187,7 @@ def parse_feed(xml: bytes) -> Feed:
         if mime and not mime.startswith("audio/"):
             continue
         icon = item.find(DBP + "icon")
+        fade = item.find(DBP + "fade")
         tracks.append(Track(
             title=_text(item, "title") or "Untitled",
             url=enclosure.get("url"),
@@ -195,6 +198,7 @@ def parse_feed(xml: bytes) -> Feed:
             guid=_text(item, "guid") or enclosure.get("url"),
             icon=(icon.get("href") or "") if icon is not None else "",
             icon_hash=(icon.get("hash") or "") if icon is not None else "",
+            fade=f"{fade.get('in') or 0}/{fade.get('out') or 0}" if fade is not None else "",
         ))
     return Feed(
         title=_text(channel, "title"),
@@ -529,7 +533,7 @@ class Yoto:
         missing = [t for t in feed.tracks if _stale(copies.get(t.guid), t)]
         for number, track in enumerate(missing, start=1):
             logger.info("%s: copying '%s' to Yoto (%d of %d)…", name, track.title, number, len(missing))
-            copies[track.guid] = {**self._upload(track), "of": track.size}
+            copies[track.guid] = {**self._upload(track), "of": track.size, **({"fade": track.fade} if track.fade else {})}
             self._remember(data)
         wanted = {t.guid for t in feed.tracks}
         data["audio"][name] = {guid: copy for guid, copy in copies.items() if guid in wanted}
@@ -600,9 +604,12 @@ def _stale(copy: dict | None, track: Track) -> bool:
     An episode keeps its name when it is trimmed, or trimmed differently, but
     not its size, so a copy remembers the size of what it was made of (``of``).
     A copy from before that was written down goes by its length instead, once:
-    it then gets the size written down.
+    it then gets the size written down. A fade can change without the size
+    changing, so a copy of an episode that fades remembers its fade too.
     """
     if not copy:
+        return True
+    if copy.get("fade", "") != track.fade:
         return True
     if "of" not in copy:
         length = copy.get("duration")

@@ -39,7 +39,7 @@ def build(
     feed_url: str | None = None,
     owner_email: str | None = None,
     icons: Mapping[Path, tuple[str, str]] | None = None,
-    cuts: Mapping[Path, tuple[int, int]] | None = None,
+    cuts: Mapping[Path, tuple[int, int, float, float]] | None = None,
 ) -> bytes:
     """Return the feed of ``podcast`` as XML.
 
@@ -65,7 +65,9 @@ def build(
     cuts
         For each episode that is published trimmed, by its audio file: the
         size in bytes and the duration in seconds of what is published, which
-        are not the library file's.
+        are not the library file's, and the seconds it fades in and out over.
+        A fade goes in the feed as ``<dbp:fade>``: it changes what is in the
+        file without changing its size.
 
     Returns
     -------
@@ -116,9 +118,9 @@ def build(
 
     for episode in podcast.episodes:
         if cuts and episode.audio in cuts:
-            size, duration = cuts[episode.audio]
+            size, duration, fade_in, fade_out = cuts[episode.audio]
         else:
-            size, duration = episode.audio.stat().st_size, episode.duration
+            size, duration, fade_in, fade_out = episode.audio.stat().st_size, episode.duration, 0, 0
         item = ET.SubElement(channel, "item")
         _add(item, "title", episode.title)
         _add(item, "description", episode.description)
@@ -144,6 +146,8 @@ def build(
         if icons and episode.audio in icons:
             href, content = icons[episode.audio]
             ET.SubElement(item, f"{{{DBP}}}icon", href=href, width="16", height="16", hash=content)
+        if fade_in or fade_out:
+            ET.SubElement(item, f"{{{DBP}}}fade", {"in": f"{fade_in:g}", "out": f"{fade_out:g}"})
 
     ET.indent(rss, space="  ")
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True) + b"\n"

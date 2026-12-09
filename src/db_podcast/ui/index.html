@@ -116,9 +116,27 @@
   .cuts input { font: inherit; width: 100%; color: var(--text); background: var(--code); border: 1px solid var(--line);
                 border-radius: 7px; padding: 4px 8px; font-variant-numeric: tabular-nums; }
   .cuts .actions { gap: 6px; }
+  .cuts .hint { font-size: 13px; }
+  .wave { display: grid; gap: 6px; }
+  .wave-scroll { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--line); border-radius: 7px; background: var(--code); scrollbar-width: thin; }
+  .wave-inner { position: relative; height: 116px; min-width: 100%; overflow: clip; touch-action: pan-x; cursor: pointer; }
+  .wave canvas { position: sticky; left: 0; display: block; height: 100%; }
+  .wave .playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text); pointer-events: none; }
+  .wave .handle { position: absolute; touch-action: none; cursor: ew-resize; }
+  /* A bar at its time, with a grip on the side of what is left: in reach at either end of the episode. */
+  .wave .handle.cut { top: 0; bottom: 0; width: 17px; margin-left: -1.5px; }
+  .wave .handle.cut::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+  .wave .handle.cut::after { content: ""; position: absolute; left: 0; bottom: 0; width: 15px; height: 24px; border-radius: 0 5px 0 0; background: var(--accent); }
+  .wave #wave-end { margin-left: -15.5px; }
+  .wave #wave-end::before, .wave #wave-end::after { left: auto; right: 0; }
+  .wave #wave-end::after { border-radius: 5px 0 0 0; }
+  .wave .handle.fade { top: 3px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--card); border: 3px solid var(--accent); }
+  .wave .handle:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+  .wave .actions { font-size: 13px; }
+  .wave .actions span { flex: 1; min-width: 0; }
   dialog audio { width: 100%; }
   dialog p { margin: 0; }
-  @media (max-width: 520px) { .cuts { grid-template-columns: max-content 1fr; } .cuts .actions { grid-column: 1 / -1; } }
+  @media (max-width: 520px) { .cuts { grid-template-columns: max-content 1fr; } .cuts .actions, .cuts .hint { grid-column: 1 / -1; } }
   .titled { display: flex; gap: 14px; align-items: flex-start; }
   .titled > div { flex: 1; min-width: 0; }
 </style>
@@ -202,6 +220,21 @@
     <div class="body">
       <p class="muted" id="trim-intro"></p>
       <audio id="trim-audio" controls preload="none"></audio>
+      <div class="wave" id="trim-wave">
+        <div class="wave-scroll" id="wave-scroll">
+          <div class="wave-inner" id="wave-inner">
+            <canvas id="wave-canvas"></canvas>
+            <div class="playhead" id="wave-playhead"></div>
+            <div class="handle cut" id="wave-start" data-handle="start" role="slider" tabindex="0" aria-label="Where the episode starts" title="Drag to cut off the start"></div>
+            <div class="handle cut" id="wave-end" data-handle="end" role="slider" tabindex="0" aria-label="Where the episode stops" title="Drag to cut off the end"></div>
+            <div class="handle fade" id="wave-fade-in" data-handle="fade-in" role="slider" tabindex="0" aria-label="Where the fade in is over" title="Drag to fade in"></div>
+            <div class="handle fade" id="wave-fade-out" data-handle="fade-out" role="slider" tabindex="0" aria-label="Where the fade out begins" title="Drag to fade out"></div>
+          </div>
+        </div>
+        <div class="actions"><span class="muted" id="wave-msg"></span>
+          <button class="small" id="wave-zoom-out" title="Show more of the episode" aria-label="Zoom out">−</button>
+          <button class="small" id="wave-zoom-in" title="Show less of the episode, more precisely" aria-label="Zoom in">+</button></div>
+      </div>
       <div class="cuts">
         <label for="trim-start">Cut off the start</label><input id="trim-start" inputmode="decimal" placeholder="0:00" autocomplete="off">
         <div class="actions player"><button class="small" id="trim-start-here" title="Cut everything before the point the player is at">Up to where the player is</button>
@@ -209,6 +242,10 @@
         <label for="trim-end">Cut off the end</label><input id="trim-end" inputmode="decimal" placeholder="0:00" autocomplete="off">
         <div class="actions player"><button class="small" id="trim-end-here" title="Cut everything after the point the player is at">From where the player is</button>
           <button class="small" id="trim-end-play" title="Play the last five seconds before the cut">Listen to where it stops</button></div>
+        <label for="trim-fade-in">Fade in over</label><input id="trim-fade-in" inputmode="decimal" placeholder="0:00" autocomplete="off">
+        <span class="muted hint">the first seconds of what is left come up from silence</span>
+        <label for="trim-fade-out">Fade out over</label><input id="trim-fade-out" inputmode="decimal" placeholder="0:00" autocomplete="off">
+        <span class="muted hint">the last seconds go down to silence</span>
       </div>
       <p id="trim-left"></p>
       <div class="actions">
@@ -219,7 +256,7 @@
         <button id="trim-follow" data-scope="follow">Back to the podcast's cut</button>
         <span id="trim-msg" style="flex-basis:100%"></span>
       </div>
-      <p class="muted" style="font-size:13px">Times are seconds, or minutes and seconds like <code>1:30</code>; empty is no cut. The file in the library stays as it is: a shorter copy goes to Dropbox at the next sync, in the episode's place and under the same address. An app that has already downloaded the episode keeps what it has.</p>
+      <p class="muted" style="font-size:13px">Times are seconds, or minutes and seconds like <code>1:30</code>; empty is no cut, or no fade. The file in the library stays as it is: a shorter copy goes to Dropbox at the next sync, in the episode's place and under the same address. Cutting alone copies the audio as it is; a fade changes the sound, so an episode that fades is encoded again, at the bitrate it had. An app that has already downloaded the episode keeps what it has.</p>
     </div>
   </dialog>
 </main>
@@ -249,7 +286,8 @@ const parseClock = (text) => {
   if (parts.slice(1).some(p => Number(p) >= 60)) return null;
   return Math.round(parts.reduce((t, p) => t * 60 + Number(p), 0) * 100) / 100;
 };
-const cutText = (t) => [t.start ? clock(t.start) + " off the start" : "", t.end ? clock(t.end) + " off the end" : ""].filter(Boolean).join(", ");
+const cutText = (t) => [t.start ? clock(t.start) + " off the start" : "", t.end ? clock(t.end) + " off the end" : "",
+  t.fade_in ? clock(t.fade_in) + " fade in" : "", t.fade_out ? clock(t.fade_out) + " fade out" : ""].filter(Boolean).join(", ");
 
 async function api(path, options = {}) {
   const init = {...options, headers: {"Content-Type": "application/json"}};
@@ -359,7 +397,8 @@ function iconCell(name, e, i) {
 function trimCell(e, i) {
   if (!e.trimmable) return `<span class="muted">—</span>`;
   const t = e.trim;
-  const text = [t.start ? "start −" + clock(t.start) : "", t.end ? "end −" + clock(t.end) : ""].filter(Boolean).join("<br>")
+  const text = [t.start ? "start −" + clock(t.start) : "", t.end ? "end −" + clock(t.end) : "",
+      t.fade_in ? "fade in " + clock(t.fade_in) : "", t.fade_out ? "fade out " + clock(t.fade_out) : ""].filter(Boolean).join("<br>")
     || (t.own ? `<span class="muted">whole</span>` : "");
   const own = t.own ? ` <span class="pill" title="This episode's own cut, not the podcast's">own</span>` : "";
   return `<div class="cell">${text ? `<span>${text}${own}</span>` : ""}<button class="small" data-trim="${i}">Trim…</button></div>`;
@@ -704,8 +743,12 @@ const trimAudio = () => $("trim-audio");
 // The episode's length: the player's once it knows, else what the library read.
 const trimLength = () => {
   const e = shown && trimFor !== null ? shown.episodes[trimFor] : null;
-  return Number.isFinite(trimAudio().duration) ? trimAudio().duration : e && e.duration;
+  if (Number.isFinite(trimAudio().duration)) return trimAudio().duration;
+  return wave ? wave.peaks.length * wave.seconds : e && e.duration;
 };
+// What the four fields say: off the start, off the end, the fade in and the fade out. null for what is no time.
+const TRIM_FIELDS = ["start", "end", "fade-in", "fade-out"];
+const trimTimes = () => TRIM_FIELDS.map(k => parseClock($("trim-" + k).value));
 
 // The window to trim in: one episode, with a player to find the place, or the podcast's cut.
 function openTrim(i) {
@@ -720,6 +763,8 @@ function openTrim(i) {
     : "What is cut off every episode, new ones too. An episode trimmed on its own keeps its own cut.";
   $("trim-start").value = t.start ? clock(t.start) : "";
   $("trim-end").value = t.end ? clock(t.end) : "";
+  $("trim-fade-in").value = t.fade_in ? clock(t.fade_in) : "";
+  $("trim-fade-out").value = t.fade_out ? clock(t.fade_out) : "";
   const audio = trimAudio();
   audio.classList.toggle("hidden", !e);
   if (e) audio.src = "api/audio?name=" + encodeURIComponent(shown.podcast.name) + "&episode=" + encodeURIComponent(e.key);
@@ -733,14 +778,30 @@ function openTrim(i) {
   $("trim-all").classList.toggle("primary", !e);
   $("trim-follow").classList.toggle("hidden", !e || !e.trim.own);
   trimSay(status && status.ffmpeg === false ? `<span class="warn">ffmpeg is not installed where db-podcast runs: a sync that has to trim fails until it is.</span>` : "");
-  showTrimLeft();
+  $("trim-wave").classList.toggle("hidden", !e);
+  wave = null; waveZoom = 1; waveFocus = t.start || 0;
+  const ask = ++waveAsk;
+  if (e) {
+    $("wave-msg").textContent = "Reading the waveform…";
+    api("api/peaks?name=" + encodeURIComponent(shown.podcast.name) + "&episode=" + encodeURIComponent(e.key)).then(found => {
+      if (ask !== waveAsk) return;   // another window since
+      wave = {seconds: found.seconds, peaks: Uint8Array.from(atob(found.peaks), c => c.charCodeAt(0))};
+      $("wave-msg").textContent = WAVE_HINT;
+      layoutWave(); showTrimLeft();
+    }).catch(err => { if (ask === waveAsk) $("wave-msg").textContent = "No waveform (" + err.message + ") " + WAVE_HINT; });
+  }
   $("trim-dialog").showModal();
+  $("wave-scroll").scrollLeft = 0;
+  layoutWave();
+  showTrimLeft();
+  followPlayer();
 }
 
 function showTrimLeft() {
-  const start = parseClock($("trim-start").value), end = parseClock($("trim-end").value);
+  const [start, end, fadeIn, fadeOut] = trimTimes();
   const el = $("trim-left");
-  if (start === null || end === null) { el.innerHTML = `<span class="bad">That is not a time like 1:30.</span>`; return; }
+  drawWave();
+  if ([start, end, fadeIn, fadeOut].includes(null)) { el.innerHTML = `<span class="bad">That is not a time like 1:30.</span>`; return; }
   const total = trimLength();
   if (trimFor === null || !total) { el.textContent = ""; return; }
   const left = total - start - end;
@@ -749,12 +810,12 @@ function showTrimLeft() {
 }
 
 async function saveTrim(scope) {
-  const start = parseClock($("trim-start").value), end = parseClock($("trim-end").value);
-  if (start === null || end === null) { showTrimLeft(); return; }
+  const [start, end, fade_in, fade_out] = trimTimes();
+  if ([start, end, fade_in, fade_out].includes(null)) { showTrimLeft(); return; }
   if (!shown) return;
   await flush();
   const name = shown.podcast.name, e = trimFor === null ? null : shown.episodes[trimFor];
-  const body = {name, start, end};
+  const body = {name, start, end, fade_in, fade_out};
   if (scope === "one" || scope === "follow") body.episodes = [e.key];
   if (scope === "follow") body.clear = true;
   if (scope === "ticked") body.episodes = shown.episodes.filter(x => x.included && x.trimmable).map(x => x.key);
@@ -774,6 +835,7 @@ $("trim-dialog").addEventListener("click", (ev) => {
   const t = ev.target, audio = trimAudio();
   if (t === $("trim-dialog") || t.id === "trim-close") { $("trim-dialog").close(); return; }
   if (t.dataset.scope) { t.disabled = true; saveTrim(t.dataset.scope).finally(() => t.disabled = false); return; }
+  if (t.id === "wave-zoom-in" || t.id === "wave-zoom-out") { zoomWave(t.id === "wave-zoom-in" ? 2 : .5); return; }
   const start = parseClock($("trim-start").value) || 0, end = parseClock($("trim-end").value) || 0;
   if (t.id === "trim-start-here") { $("trim-start").value = clock(audio.currentTime); showTrimLeft(); }
   if (t.id === "trim-end-here") {
@@ -793,10 +855,194 @@ $("trim-audio").addEventListener("timeupdate", () => {
   if (stopAt !== null && audio.currentTime >= stopAt) { audio.pause(); stopAt = null; }
 });
 $("trim-audio").addEventListener("seeking", () => { if (stopAt !== null && trimAudio().currentTime > stopAt) stopAt = null; });
-$("trim-audio").addEventListener("loadedmetadata", showTrimLeft);
-$("trim-start").addEventListener("input", showTrimLeft);
-$("trim-end").addEventListener("input", showTrimLeft);
-$("trim-dialog").addEventListener("close", () => { const a = trimAudio(); a.pause(); a.removeAttribute("src"); a.load(); stopAt = null; });
+$("trim-audio").addEventListener("loadedmetadata", () => { layoutWave(); showTrimLeft(); });
+TRIM_FIELDS.forEach(k => $("trim-" + k).addEventListener("input", showTrimLeft));
+$("trim-dialog").addEventListener("close", () => {
+  const a = trimAudio();
+  a.pause(); a.removeAttribute("src"); a.load(); stopAt = null;
+  waveAsk++; wave = null; dragging = null; cancelAnimationFrame(waveLoop);
+  a.volume = userVolume; fadedVolume = null;
+});
+
+// ---- the waveform, and the handles on it --------------------------------------
+//
+// The four fields are what is saved; the handles are another way to fill them
+// in, and are drawn from them. A handle sits at a time in the episode: the two
+// bars where it starts and stops, the two knobs where the fade in is over and
+// where the fade out begins.
+
+const WAVE_HINT = "Drag the bars to cut and the knobs to fade; click to move the player there.";
+const WAVE_PER_SECOND = 20;   // pixels a second at the closest zoom
+let wave = null;          // {seconds, peaks}: the episode's loudness, a byte for every `seconds` of it
+let waveZoom = 1;         // how many times wider than its box the waveform is
+let waveFocus = 0;        // the time last touched: zooming keeps it in view
+let waveAsk = 0;          // counts the windows opened, to drop a waveform that comes too late
+let waveLoop = 0;         // the frame that follows the player while it plays
+let dragging = null;      // the handle held, and how far from its time it was grabbed
+let userVolume = 1;       // the player's volume as the listener left it
+let fadedVolume = null;   // the volume last set here, to let a fade be heard
+
+const between = (n, low, high) => Math.max(low, Math.min(n, high));
+
+// The cut as times in the episode: where it starts and stops, and the fades no longer than what is left.
+function waveCut() {
+  const total = trimLength() || 0;
+  const [start, end, fadeIn, fadeOut] = trimTimes().map(n => n || 0);
+  const from = Math.min(start, total), to = Math.max(total - end, from), left = to - from;
+  return {total, from, to, fadeIn: Math.min(fadeIn, left), fadeOut: Math.min(fadeOut, left)};
+}
+// How loud what is published is at time t, of what it was: 1, less in a fade. What is cut off is heard as it is.
+function waveGain(c, t) {
+  if (t < c.from || t > c.to) return 1;
+  const up = c.fadeIn > 0 ? Math.min((t - c.from) / c.fadeIn, 1) : 1;
+  const down = c.fadeOut > 0 ? Math.min((c.to - t) / c.fadeOut, 1) : 1;
+  return Math.max(up, 0) * Math.max(down, 0);
+}
+const handleTimes = (c) => ({start: c.from, end: c.to, "fade-in": c.from + c.fadeIn, "fade-out": c.to - c.fadeOut});
+const waveTimeAt = (clientX) => {
+  const box = $("wave-inner").getBoundingClientRect();
+  return box.width ? (clientX - box.left) / box.width * (trimLength() || 0) : 0;
+};
+
+// Fit the waveform to its box, as wide as the zoom makes it.
+function layoutWave() {
+  const box = $("wave-scroll"), inner = $("wave-inner"), canvas = $("wave-canvas");
+  const width = box.clientWidth, total = trimLength() || 0;
+  if (!width) return;
+  const closest = Math.max(1, 2 ** Math.floor(Math.log2(Math.max(total * WAVE_PER_SECOND / width, 1))));
+  waveZoom = between(waveZoom, 1, closest);
+  $("wave-zoom-in").disabled = waveZoom >= closest;
+  $("wave-zoom-out").disabled = waveZoom <= 1;
+  inner.style.width = Math.round(width * waveZoom) + "px";
+  canvas.style.width = width + "px";
+  const dense = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * dense);
+  canvas.height = Math.round(inner.clientHeight * dense);
+  drawWave();
+}
+
+function zoomWave(by) {
+  const box = $("wave-scroll"), total = trimLength();
+  waveZoom *= by;
+  layoutWave();
+  if (total) box.scrollLeft = waveFocus / total * $("wave-inner").clientWidth - box.clientWidth / 2;
+  drawWave();
+}
+
+// Draw the part of the waveform that is in view, and put the handles where the fields say.
+function drawWave() {
+  const box = $("wave-scroll"), inner = $("wave-inner"), canvas = $("wave-canvas");
+  if (!canvas.width || $("trim-wave").classList.contains("hidden")) return;
+  const c = waveCut(), at = handleTimes(c);
+  for (const [kind, t] of Object.entries(at)) {
+    const handle = $("wave-" + kind);
+    handle.classList.toggle("hidden", !c.total);
+    if (!c.total) continue;
+    handle.style.left = t / c.total * 100 + "%";
+    handle.setAttribute("aria-valuemin", "0");
+    handle.setAttribute("aria-valuemax", String(Math.round(c.total)));
+    handle.setAttribute("aria-valuenow", String(Math.round(t * 10) / 10));
+    handle.setAttribute("aria-valuetext", clock(t));
+  }
+  const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!c.total) return;
+  const colors = getComputedStyle(document.documentElement);
+  const color = (name) => colors.getPropertyValue(name).trim();
+  // The time at a column of the canvas, and back.
+  const full = inner.clientWidth, scrolled = box.scrollLeft, dense = w / box.clientWidth;
+  const time = (x) => (scrolled + x / dense) / full * c.total;
+  const column = (t) => (t / c.total * full - scrolled) * dense;
+  // What is left of the episode, on a lighter ground than what is cut off.
+  ctx.fillStyle = color("--accent-soft");
+  ctx.fillRect(column(c.from), 0, column(c.to) - column(c.from), h);
+  if (!wave) return;
+  const {peaks, seconds} = wave, faint = color("--muted"), strong = color("--accent");
+  for (let x = 0; x < w; x++) {
+    const t0 = time(x), t1 = time(x + 1), first = Math.floor(t0 / seconds), last = Math.max(Math.ceil(t1 / seconds), first + 1);
+    let peak = 0;
+    for (let i = first; i < last && i < peaks.length; i++) if (peaks[i] > peak) peak = peaks[i];
+    const tall = Math.max(peak / 255 * (h - 6), 1), t = (t0 + t1) / 2;
+    // The episode as it is, faintly; over it what is published, as loud as the fades leave it.
+    ctx.globalAlpha = .4; ctx.fillStyle = faint;
+    ctx.fillRect(x, (h - tall) / 2, 1, tall);
+    if (t < c.from || t > c.to) continue;
+    const heard = Math.max(tall * waveGain(c, t), 1);
+    ctx.globalAlpha = 1; ctx.fillStyle = strong;
+    ctx.fillRect(x, (h - heard) / 2, 1, heard);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Put handle `kind` at time t, as far as it can go, by filling in its field.
+function moveHandle(kind, t) {
+  const c = waveCut();
+  if (!c.total) return;
+  const left = c.to - c.from;
+  const seconds = {
+    "start": () => between(t, 0, c.to - 1),
+    "end": () => between(c.total - t, 0, c.total - c.from - 1),
+    "fade-in": () => between(t - c.from, 0, left - c.fadeOut),
+    "fade-out": () => between(c.to - t, 0, left - c.fadeIn),
+  }[kind]();
+  $("trim-" + kind).value = seconds >= .05 ? clock(seconds) : "";
+  showTrimLeft();
+  waveFocus = handleTimes(waveCut())[kind];
+}
+
+$("wave-inner").addEventListener("pointerdown", (ev) => {
+  const kind = ev.target.dataset.handle;
+  if (!kind || ev.button > 0) return;
+  ev.preventDefault();
+  ev.target.focus();
+  ev.target.setPointerCapture(ev.pointerId);
+  dragging = {kind, off: handleTimes(waveCut())[kind] - waveTimeAt(ev.clientX)};
+});
+$("wave-inner").addEventListener("pointermove", (ev) => {
+  if (!dragging) return;
+  // Held near an edge of the box, the waveform moves on under the handle.
+  const box = $("wave-scroll"), edge = box.getBoundingClientRect();
+  if (ev.clientX > edge.right - 24) box.scrollLeft += 12;
+  if (ev.clientX < edge.left + 24) box.scrollLeft -= 12;
+  moveHandle(dragging.kind, waveTimeAt(ev.clientX) + dragging.off);
+});
+for (const over of ["pointerup", "pointercancel", "lostpointercapture"]) $("wave-inner").addEventListener(over, () => { dragging = null; });
+$("wave-inner").addEventListener("keydown", (ev) => {
+  const kind = ev.target.dataset.handle;
+  const step = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10}[ev.key];
+  if (!kind || !step) return;
+  ev.preventDefault();
+  moveHandle(kind, handleTimes(waveCut())[kind] + step * (ev.shiftKey ? .1 : 1));
+});
+// A click beside the handles moves the player there.
+$("wave-inner").addEventListener("click", (ev) => {
+  const total = trimLength();
+  if (ev.target.dataset.handle || !total) return;
+  stopAt = null;
+  waveFocus = between(waveTimeAt(ev.clientX), 0, total);
+  trimAudio().currentTime = waveFocus;
+  followPlayer();
+});
+$("wave-scroll").addEventListener("scroll", drawWave);
+new ResizeObserver(() => { if ($("trim-dialog").open) layoutWave(); }).observe($("wave-scroll"));
+
+// Show where the player is, and let it play a fade as it will sound.
+function followPlayer() {
+  const audio = trimAudio(), c = waveCut();
+  cancelAnimationFrame(waveLoop);
+  if (!$("trim-dialog").open) return;
+  $("wave-playhead").classList.toggle("hidden", !c.total);
+  if (c.total) $("wave-playhead").style.left = between(audio.currentTime / c.total, 0, 1) * 100 + "%";
+  const volume = userVolume * waveGain(c, audio.currentTime);
+  if (Math.abs(audio.volume - volume) > .005) { fadedVolume = volume; audio.volume = volume; }
+  if (!audio.paused) waveLoop = requestAnimationFrame(followPlayer);
+}
+for (const moved of ["play", "pause", "seeked", "timeupdate"]) $("trim-audio").addEventListener(moved, followPlayer);
+$("trim-audio").addEventListener("volumechange", () => {
+  // Not the volume set here: the listener's own doing, which the fades start from.
+  const audio = trimAudio();
+  if (fadedVolume === null || Math.abs(audio.volume - fadedVolume) > .005) userVolume = audio.volume;
+});
 
 // Leaving within the half second before a save: send it anyway.
 window.addEventListener("pagehide", () => {

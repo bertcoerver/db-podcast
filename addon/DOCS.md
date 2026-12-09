@@ -113,13 +113,20 @@ nothing off the air.
 
 A long intro, or the credits after the story, can be cut off before an episode
 goes to Dropbox. In a podcast's tab every audio episode has a **Trim…** button.
-It opens a window with a player and two times: how much to cut off the start,
-and how much off the end.
+It opens a window with a player, the episode's waveform, and four times: how
+much to cut off the start and off the end, and how long what is left takes to
+fade in and to fade out.
 
-- Type the times (seconds, or `1:30`), or play the episode to where the intro
-  ends and press **Up to where the player is**; for the end, **From where the
-  player is**. **Listen from there** and **Listen to where it stops** let you
-  hear the cut before saving it.
+- On the waveform, drag the two bars to where the episode should start and
+  stop, and the two round knobs to where the fade in is over and where the fade
+  out begins. What is published is drawn in colour, as loud as the fades leave
+  it. **+** and **−** zoom in and out, for a precise cut in a long episode; the
+  arrow keys move the handle that has the focus a second at a time, or a tenth
+  with Shift. A click on the waveform moves the player there.
+- Or type the times (seconds, or `1:30`), or play the episode to where the
+  intro ends and press **Up to where the player is**; for the end, **From where
+  the player is**. **Listen from there** and **Listen to where it stops** let
+  you hear the cut before saving it, fades included.
 - Then choose what it applies to: **This episode**, **All ticked episodes**, or
   **Every episode, and new ones**. The last is the podcast's cut: every episode
   fetchit downloads from then on is trimmed the same way. The button above the
@@ -132,7 +139,9 @@ and how much off the end.
 Dropbox follows at the next sync. The file in fetchit's library is not
 touched: the add-on makes a shorter copy in `/data/trimmed` (left out of
 backups) and uploads it in the episode's place, so the episode keeps its
-address. The audio is not encoded again, so it loses nothing. A podcast app
+address. The audio is not encoded again, so it loses nothing — unless it
+fades: a fade changes the sound, so that episode is encoded again, at the
+bitrate it had, which takes the sync a little longer the first time. A podcast app
 that already downloaded an episode keeps what it has; a Yoto playlist that
 streams gets the shorter episode at once, and one that holds copies gets a new
 copy of each episode whose cut changed. An episode shorter than its cut is

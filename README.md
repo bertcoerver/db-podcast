@@ -117,6 +117,7 @@ syncs.
 ```bash
 db-podcast trim "My Show" --start 1:30              # every episode loses its first 1:30, new ones too
 db-podcast trim "My Show" --start 1:30 --end 20     # and its last 20 seconds
+db-podcast trim "My Show" --start 1:30 --fade-in 2 --fade-out 3   # what is left fades in over 2 seconds, out over 3
 db-podcast trim "My Show" --start 45 --episode "2026-11-0*" --episode "The pilot"   # only these
 db-podcast trim "My Show" --start 0 --episode "The pilot"    # this one stays whole
 db-podcast trim "My Show" --clear --episode "The pilot"      # this one follows the podcast's cut again
@@ -127,16 +128,20 @@ db-podcast trim "My Show"                           # show what is cut now
 A time is seconds, or `m:ss`. Without `--episode` the cut is the podcast's: for
 every episode that has none of its own, and for the ones still to come. An
 episode is named by its file or its title, ignoring case; `*` matches anything.
-The GUI of `db-podcast serve` does the same from a podcast's tab, with a player
-to find the place to cut.
+A cut is given whole: a time that is left out is none, so `--start 1:30` alone
+also takes away the cut off the end and the fades. The GUI of
+`db-podcast serve` does the same from a podcast's tab, with a player to find
+the place to cut and the episode's waveform to drag the cuts and the fades on.
 
 The cuts are kept with the other choices (`DB_PODCAST_SELECTION`), and the next
 `sync` follows them. The library's file is left as it is: a shorter copy is
 made in `DB_PODCAST_TRIMMED` and uploaded in the episode's place, under the
 same name, so the episode keeps its URL — an app that already downloaded it
 keeps what it has. The audio is not encoded again, so it loses nothing, and the
-cut lands within a few hundredths of a second of where you asked. An episode
-shorter than its cut is published whole, with a warning. Video is not trimmed.
+cut lands within a few hundredths of a second of where you asked. A fade is the
+exception: it changes the sound, so an episode that fades in or out is encoded
+again, at the bitrate it had. An episode shorter than its cut is published
+whole, with a warning. Video is not trimmed.
 
 ### Bayam
 

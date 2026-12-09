@@ -149,7 +149,7 @@ def sync(
 
         urls = {path: remote.url(name) for path, name in names.items()}
         icon_urls = {audio: (remote.url(name), icons_.digest(icon)) for audio, (icon, name) in given.items()}
-        sizes = {audio: (cut.size, cut.duration) for audio, cut in cuts.items()}
+        sizes = {audio: (cut.size, cut.duration, cut.fade_in, cut.fade_out) for audio, cut in cuts.items()}
         feed_path = feed_dir / podcast.name / FEED_FILE
         feed_path.parent.mkdir(parents=True, exist_ok=True)
         if _key(feed_name) not in remote_files:

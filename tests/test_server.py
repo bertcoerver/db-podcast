@@ -428,24 +428,27 @@ def test_episodes_are_trimmed_from_a_podcast_s_tab(running):
     name, key = "Bureau Buitenland", "2026-11-06 - Ep.mp3"
     query = "/api/podcast?name=Bureau%20Buitenland"
     _, detail = _call(base, query)
-    assert detail["podcast"]["trim"] == {"start": 0.0, "end": 0.0}
-    assert detail["episodes"][0]["trim"] == {"start": 0.0, "end": 0.0, "own": False}
+    assert detail["podcast"]["trim"] == {"start": 0.0, "end": 0.0, "fade_in": 0.0, "fade_out": 0.0}
+    assert detail["episodes"][0]["trim"] == {"start": 0.0, "end": 0.0, "fade_in": 0.0, "fade_out": 0.0, "own": False}
     assert detail["episodes"][0]["trimmable"] is True
 
     # The podcast's cut, for every episode; times as the page's fields have them.
     status, detail = _call(base, "/api/trim", {"name": name, "start": "1:30", "end": 0})
-    assert status == 200 and detail["podcast"]["trim"] == {"start": 90.0, "end": 0.0}
-    assert detail["episodes"][0]["trim"] == {"start": 90.0, "end": 0.0, "own": False}
-    # One episode's own, and back to the podcast's.
-    _, detail = _call(base, "/api/trim", {"name": name, "start": 12.5, "end": 3, "episodes": [key]})
-    assert detail["episodes"][0]["trim"] == {"start": 12.5, "end": 3.0, "own": True}
+    assert status == 200 and detail["podcast"]["trim"] == {"start": 90.0, "end": 0.0, "fade_in": 0.0, "fade_out": 0.0}
+    assert detail["episodes"][0]["trim"] == {"start": 90.0, "end": 0.0, "fade_in": 0.0, "fade_out": 0.0, "own": False}
+    # One episode's own, with a fade, and back to the podcast's.
+    own = {"start": 12.5, "end": 3, "fade_in": "0:02", "fade_out": 1.5}
+    _, detail = _call(base, "/api/trim", {"name": name, **own, "episodes": [key]})
+    own = {"start": 12.5, "end": 3.0, "fade_in": 2.0, "fade_out": 1.5}
+    assert detail["episodes"][0]["trim"] == {**own, "own": True}
     saved = json.loads((tmp_path / "selection.json").read_text())["podcasts"][name]
-    assert saved["trim"] == {"start": 90.0, "end": 0.0} and saved["trims"] == {key: {"start": 12.5, "end": 3.0}}
+    assert saved["trim"] == {"start": 90.0, "end": 0.0, "fade_in": 0.0, "fade_out": 0.0} and saved["trims"] == {key: own}
     assert saved["published"] is True
     _, detail = _call(base, "/api/trim", {"name": name, "clear": True, "episodes": [key]})
-    assert detail["episodes"][0]["trim"] == {"start": 90.0, "end": 0.0, "own": False}
+    assert detail["episodes"][0]["trim"] == {"start": 90.0, "end": 0.0, "fade_in": 0.0, "fade_out": 0.0, "own": False}
 
     assert _call(base, "/api/trim", {"name": name, "start": "soon"})[0] == 400
+    assert _call(base, "/api/trim", {"name": name, "fade_in": "slowly"})[0] == 400
     assert _call(base, "/api/trim", {"name": name, "start": 1, "episodes": "all"})[0] == 400
     assert _call(base, "/api/trim", {"name": "Nope", "start": 1})[0] == 404
 
@@ -466,3 +469,27 @@ def test_an_episode_can_be_listened_to_and_seeked_in(running):
         urlopen(Request(url, headers={"Range": "bytes=5-"}), timeout=10)
     assert refused.value.code == 416
     assert _call(base, "/api/audio?name=Bureau%20Buitenland&episode=nope.mp3")[0] == 404
+
+
+def test_an_episode_s_waveform_is_drawn_from_its_peaks(running):
+    import base64
+    import shutil
+    import subprocess
+
+    start, _, tmp_path = running
+    base, _ = start()
+    query = "/api/peaks?name=Bureau%20Buitenland&episode="
+    assert _call(base, query + "nope.mp3")[0] == 404
+    if not shutil.which("ffmpeg"):
+        assert _call(base, query + "2026-11-06%20-%20Ep.mp3")[0] == 503
+        return
+    # What is no audio has none, and says why.
+    status, answer = _call(base, query + "2026-11-06%20-%20Ep.mp3")
+    assert status == 503 and "2026-11-06 - Ep.mp3" in answer["error"]
+    episode = tmp_path / "fetchit" / "podcasts" / "Bureau Buitenland" / "2026-11-06 - Ep.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+                    "-b:a", "32k", str(episode)], check=True)
+    status, answer = _call(base, query + "2026-11-06%20-%20Ep.mp3")
+    assert status == 200 and answer["seconds"] == 0.1
+    loud = base64.b64decode(answer["peaks"])
+    assert abs(len(loud) - 30) <= 2 and max(loud) == 255

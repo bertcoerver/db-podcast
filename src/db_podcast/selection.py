@@ -9,7 +9,7 @@ library (which is fetchit's, and read only)::
           "published": true,
           "auto": true,
           "episodes": {"2026-11-06 - Ep.mp3": true, "2026-10-30 - Old.mp3": false},
-          "trim": {"start": 95, "end": 0},
+          "trim": {"start": 95, "end": 0, "fade_in": 2, "fade_out": 0},
           "trims": {"2026-10-30 - Old.mp3": {"start": 0, "end": 0}}
         }
       }
@@ -21,8 +21,9 @@ follows the podcast's ``auto``: with it on, an episode is published as soon as
 fetchit has it; with it off, it waits to be ticked.
 
 ``trim`` is the seconds cut off the start and the end of every episode before
-it is published (see :mod:`db_podcast.trim`), ``trims`` the episodes that have
-a cut of their own instead — which may be none at all.
+it is published, and the seconds what is left fades in and out over (see
+:mod:`db_podcast.trim`); ``trims`` the episodes that have a cut of their own
+instead — which may be none at all.
 
 A podcast with no entry is one that is new since the file was made, and is
 not published until it is switched on. Before there is a file at all, the
@@ -252,11 +253,11 @@ def _trim(value) -> Trim | None:
     """What a file says of a cut, if it makes sense."""
     if not isinstance(value, dict):
         return None
-    start, end = value.get("start", 0), value.get("end", 0)
-    for number in (start, end):
+    numbers = [value.get(key, 0) for key in ("start", "end", "fade_in", "fade_out")]
+    for number in numbers:
         if isinstance(number, bool) or not isinstance(number, (int, float)) or not 0 <= number < 86400:
             return None
-    return Trim(float(start), float(end))
+    return Trim(*map(float, numbers))
 
 
 def episode_key(podcast: Podcast, episode: Episode) -> str:
