@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- Drag the cuts on an episode's waveform, and fade what is left in and out
+
 ## 0.7.0
 
 - Trim the start and the end off episodes before they go to Dropbox
